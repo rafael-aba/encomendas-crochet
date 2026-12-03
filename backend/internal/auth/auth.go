@@ -1,6 +1,7 @@
-// Package auth is the app's login: Google sign-in limited to one account
-// (with the calendar connection that comes with it), a read-only admin
-// sign-in with a username and password, and cookie sessions.
+// Package auth is the app's login: Google sign-in for any Google account
+// (each becomes a user with their own orders and calendar connection), a
+// read-only admin sign-in with a username and password, and cookie
+// sessions.
 package auth
 
 import (
@@ -20,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"golang.org/x/oauth2"
 
 	"github.com/rafael-aba/encomendas-crochet/backend/internal/gcal"
@@ -27,7 +29,7 @@ import (
 	"github.com/rafael-aba/encomendas-crochet/backend/internal/store"
 )
 
-// GoogleUserinfoURL returns the signed-in account's email.
+// GoogleUserinfoURL returns the signed-in account's id and email.
 const GoogleUserinfoURL = "https://openidconnect.googleapis.com/v1/userinfo"
 
 const (
@@ -40,10 +42,9 @@ const (
 type Config struct {
 	// OAuth holds the client id/secret, Google's endpoints and the
 	// redirect address. Its Scopes are ignored: each login picks its own.
-	OAuth        *oauth2.Config
-	AllowedEmail string
-	Secure       bool   // Secure flag on cookies (true when served over https)
-	UserinfoURL  string // GoogleUserinfoURL; tests point it at a fake
+	OAuth       *oauth2.Config
+	Secure      bool   // Secure flag on cookies (true when served over https)
+	UserinfoURL string // GoogleUserinfoURL; tests point it at a fake
 
 	// AdminUser and AdminPassword enable the admin sign-in; empty: off.
 	AdminUser     string
@@ -71,27 +72,27 @@ func New(cfg Config, st *store.Store, box *secret.Box, log *slog.Logger, onConne
 
 // Login (GET /auth/login) sends the user to Google.
 //
-// The first time, or when the stored access stopped working, it asks for
-// the calendar scope with a refresh token (access_type=offline) and forces
-// the consent screen, which is the only way Google hands out a refresh
-// token again. Any other time the session has merely expired, so it only
-// asks who the user is: one tap on the account, no consent screen.
-// /auth/login?reconnect=1 forces the full flow.
+// It only asks who the user is: one tap on the account, no consent screen.
+// Who that is becomes known in the callback, which comes back here for the
+// calendar consent if that user hasn't granted it yet, or if the stored
+// access stopped working. /auth/login?reconnect=1 asks for the consent
+// straight away.
 func (a *Auth) Login(w http.ResponseWriter, r *http.Request) {
-	acct, err := a.st.GetGoogleAccount(r.Context())
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		a.fail(w, r, "falha", "read account", err)
-		return
-	}
-	connect := errors.Is(err, store.ErrNotFound) || acct.NeedsReconnect || r.URL.Query().Get("reconnect") == "1"
+	a.startFlow(w, r, r.URL.Query().Get("reconnect") == "1", "")
+}
 
+// startFlow redirects to Google. connect asks for the calendar scope with a
+// refresh token (access_type=offline) and forces the consent screen, which
+// is the only way Google hands out a refresh token again. hint, if set,
+// picks the Google account in advance.
+func (a *Auth) startFlow(w http.ResponseWriter, r *http.Request, connect bool, hint string) {
 	state := randomToken()
 	verifier := oauth2.GenerateVerifier() // PKCE: proves the callback comes from this same browser flow
 	mode := "login"
 	scopes := []string{"openid", "email"}
-	opts := []oauth2.AuthCodeOption{
-		oauth2.S256ChallengeOption(verifier),
-		oauth2.SetAuthURLParam("login_hint", a.cfg.AllowedEmail),
+	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier)}
+	if hint != "" {
+		opts = append(opts, oauth2.SetAuthURLParam("login_hint", hint))
 	}
 	if connect {
 		mode = "connect"
@@ -150,38 +151,51 @@ func (a *Auth) Callback(w http.ResponseWriter, r *http.Request) {
 	// Who signed in? The userinfo answer comes straight from Google over
 	// TLS, using the access token Google just issued us, so it can be
 	// trusted without verifying the ID token's signature ourselves.
-	email, verified, err := a.userinfo(ctx, tok)
+	info, err := a.userinfo(ctx, tok)
 	if err != nil {
 		a.fail(w, r, "falha", "userinfo", err)
 		return
 	}
-	if !verified || !strings.EqualFold(email, a.cfg.AllowedEmail) {
-		a.fail(w, r, "conta", "account not allowed", fmt.Errorf("%s (verified=%v)", email, verified))
+	if info.Sub == "" || info.Email == "" || !info.EmailVerified {
+		a.fail(w, r, "conta", "unusable account", fmt.Errorf("sub=%q email=%q verified=%v", info.Sub, info.Email, info.EmailVerified))
+		return
+	}
+	user, err := a.st.SignInUser(ctx, info.Sub, info.Email, a.now())
+	if err != nil {
+		a.fail(w, r, "falha", "save user", err)
 		return
 	}
 
-	if connect {
-		if code, err := a.saveConnection(ctx, tok, email); err != nil {
+	switch {
+	case connect:
+		if code, err := a.saveConnection(ctx, tok, user.ID); err != nil {
 			a.fail(w, r, code, "save connection", err)
 			return
 		}
 		a.onConnect()
+	case !user.Connected():
+		// A new user, or Google stopped accepting the stored access: back
+		// to Google once more, for the calendar consent this time, with the
+		// same account already picked.
+		a.log.Info("calendar access needed; asking for consent", "user", user.ID.Hex())
+		a.startFlow(w, r, true, info.Email)
+		return
 	}
 
-	token, err := a.NewSession(ctx)
+	token, err := a.NewSession(ctx, user.ID)
 	if err != nil {
 		a.fail(w, r, "falha", "create session", err)
 		return
 	}
 	http.SetCookie(w, a.sessionCookie(token, int(sessionTTL.Seconds())))
-	a.log.Info("signed in", "connected_calendar", connect)
+	a.log.Info("signed in", "user", user.ID.Hex(), "connected_calendar", connect)
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
 // saveConnection stores the refresh token after checking Google really
 // granted calendar access: the consent screen lets people untick it.
 // It returns the ?erro= code to show if it fails.
-func (a *Auth) saveConnection(ctx context.Context, tok *oauth2.Token, email string) (string, error) {
+func (a *Auth) saveConnection(ctx context.Context, tok *oauth2.Token, userID bson.ObjectID) (string, error) {
 	granted, _ := tok.Extra("scope").(string)
 	if !slices.Contains(strings.Fields(granted), gcal.Scope) {
 		return "agenda", fmt.Errorf("calendar scope not granted (got %q)", granted)
@@ -190,46 +204,35 @@ func (a *Auth) saveConnection(ctx context.Context, tok *oauth2.Token, email stri
 		return "falha", errors.New("no refresh token in the response")
 	}
 
-	prev, err := a.st.GetGoogleAccount(ctx)
-	changedAccount := err == nil && !strings.EqualFold(prev.Email, email)
-
-	err = a.st.SaveGoogleAccount(ctx, email, a.box.Seal([]byte(tok.RefreshToken)), a.now())
-	if err != nil {
+	if err := a.st.SaveUserToken(ctx, userID, a.box.Seal([]byte(tok.RefreshToken)), a.now()); err != nil {
 		return "falha", err
-	}
-	if changedAccount {
-		// The old calendar belongs to the old account: start over in the
-		// new one.
-		a.log.Warn("a different Google account was connected; the calendar will be rebuilt", "old", prev.Email)
-		if err := a.st.ResetCalendar(ctx); err != nil {
-			return "falha", err
-		}
 	}
 	return "", nil
 }
 
-func (a *Auth) userinfo(ctx context.Context, tok *oauth2.Token) (email string, verified bool, err error) {
+type userinfo struct {
+	Sub           string `json:"sub"` // Google's id for the account; never changes
+	Email         string `json:"email"`
+	EmailVerified bool   `json:"email_verified"`
+}
+
+func (a *Auth) userinfo(ctx context.Context, tok *oauth2.Token) (userinfo, error) {
+	var info userinfo
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.cfg.UserinfoURL, nil)
 	if err != nil {
-		return "", false, err
+		return info, err
 	}
 	tok.SetAuthHeader(req)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "", false, err
+		return info, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", false, fmt.Errorf("userinfo: HTTP %d", resp.StatusCode)
+		return info, fmt.Errorf("userinfo: HTTP %d", resp.StatusCode)
 	}
-	var info struct {
-		Email         string `json:"email"`
-		EmailVerified bool   `json:"email_verified"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
-		return "", false, err
-	}
-	return info.Email, info.EmailVerified, nil
+	err = json.NewDecoder(resp.Body).Decode(&info)
+	return info, err
 }
 
 // fail logs the real reason and sends the user back to the login screen with a
@@ -239,17 +242,19 @@ func (a *Auth) fail(w http.ResponseWriter, r *http.Request, code, what string, e
 	http.Redirect(w, r, "/?erro="+code, http.StatusFound)
 }
 
-// NewSession stores a new user session and returns the cookie value.
-func (a *Auth) NewSession(ctx context.Context) (string, error) {
-	return a.newSession(ctx, store.RoleUser, sessionTTL)
+// NewSession stores a new session for the user and returns the cookie
+// value.
+func (a *Auth) NewSession(ctx context.Context, userID bson.ObjectID) (string, error) {
+	return a.newSession(ctx, store.RoleUser, &userID, sessionTTL)
 }
 
-// newSession stores a session with the given role and lifetime. Only the
-// cookie value's SHA-256 is kept in the database.
-func (a *Auth) newSession(ctx context.Context, role string, ttl time.Duration) (string, error) {
+// newSession stores a session with the given role, user (nil for the
+// admin) and lifetime. Only the cookie value's SHA-256 is kept in the
+// database.
+func (a *Auth) newSession(ctx context.Context, role string, userID *bson.ObjectID, ttl time.Duration) (string, error) {
 	token := randomToken()
 	now := a.now()
-	err := a.st.CreateSession(ctx, hashToken(token), role, now, now.Add(ttl))
+	err := a.st.CreateSession(ctx, hashToken(token), role, userID, now, now.Add(ttl))
 	return token, err
 }
 
@@ -270,19 +275,19 @@ func (a *Auth) Logout(w http.ResponseWriter, r *http.Request) {
 }
 
 // RequireSession lets a request through only with a valid session cookie,
-// and records the session's role in the request context (see RoleFrom).
+// and records the session in the request context (see SessionFrom).
 func (a *Auth) RequireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := r.Cookie(sessionCookie)
 		if err == nil && c.Value != "" {
-			role, ok, err := a.st.SessionRole(r.Context(), hashToken(c.Value), a.now())
+			sess, ok, err := a.st.GetSession(r.Context(), hashToken(c.Value), a.now())
 			if err != nil {
 				a.log.Error("check session", "error", err)
 				writeJSONError(w, http.StatusInternalServerError, "Algo deu errado. Tente de novo.")
 				return
 			}
 			if ok {
-				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), roleKey{}, role)))
+				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), sessionKey{}, sess)))
 				return
 			}
 		}

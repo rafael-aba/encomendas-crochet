@@ -52,6 +52,7 @@ export function OrderCard({ order, onOpen, onAdvance, busy }: Props) {
       </p>
       {order.startDate && <p className="text-sm text-stone-500">Início: {formatShortDate(order.startDate)}</p>}
       {money.length > 0 && <p className="mt-1 text-sm text-stone-500">{money.join(' · ')}</p>}
+      {order.owner && <p className="mt-1 truncate text-xs text-stone-400">Conta: {order.owner}</p>}
     </li>
   )
 }

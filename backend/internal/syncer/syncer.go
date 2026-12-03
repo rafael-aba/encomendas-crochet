@@ -1,6 +1,6 @@
-// Package syncer is the background worker that keeps Google Calendar in
-// step with the orders table. The app is the source of truth; sync is one
-// way, from the app to the calendar.
+// Package syncer is the background worker that keeps each user's Google
+// Calendar in step with their orders. The app is the source of truth; sync
+// is one way, from the app to the calendar.
 package syncer
 
 import (
@@ -8,6 +8,8 @@ import (
 	"errors"
 	"log/slog"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/rafael-aba/encomendas-crochet/backend/internal/gcal"
 	"github.com/rafael-aba/encomendas-crochet/backend/internal/secret"
@@ -30,10 +32,15 @@ type Syncer struct {
 
 	wake chan struct{}
 
-	// The Calendar client is kept between passes so its cached access token
-	// is reused; it is rebuilt when the refresh token changes (reconnect).
-	cal      gcal.Calendar
-	calToken string
+	// Each user's Calendar client is kept between passes so its cached
+	// access token is reused; it is rebuilt when the refresh token changes
+	// (reconnect). Only the worker's goroutine touches it.
+	clients map[bson.ObjectID]client
+}
+
+type client struct {
+	cal   gcal.Calendar
+	token string
 }
 
 func New(st *store.Store, box *secret.Box, baseURL string, log *slog.Logger,
@@ -46,6 +53,7 @@ func New(st *store.Store, box *secret.Box, baseURL string, log *slog.Logger,
 		newCalendar: newCalendar,
 		now:         func() time.Time { return store.Stamp(time.Now()) },
 		wake:        make(chan struct{}, 1),
+		clients:     map[bson.ObjectID]client{},
 	}
 }
 
@@ -78,42 +86,52 @@ func (s *Syncer) Run(ctx context.Context) {
 // something) deleted the whole calendar.
 var errCalendarGone = errors.New("the app's calendar no longer exists")
 
-// Pass syncs every order that is due. It's exported for tests.
+// Pass syncs every order that is due, user by user. A problem with one
+// user's account (revoked access, a deleted calendar) doesn't hold up the
+// others. It's exported for tests.
 func (s *Syncer) Pass(ctx context.Context) {
-	acct, err := s.st.GetGoogleAccount(ctx)
-	if errors.Is(err, store.ErrNotFound) || (err == nil && acct.NeedsReconnect) {
-		return // nothing connected yet, or waiting for the user to reconnect
-	}
+	users, err := s.st.ListConnectedUsers(ctx)
 	if err != nil {
-		s.log.Error("sync: read account", "error", err)
+		s.log.Error("sync: list users", "error", err)
 		return
 	}
+	for _, u := range users {
+		if ctx.Err() != nil {
+			return
+		}
+		s.passUser(ctx, u)
+	}
+}
 
-	cal, err := s.calendarFor(acct)
+// passUser syncs one user's due orders. Users who haven't connected, or
+// must reconnect, never get here (ListConnectedUsers).
+func (s *Syncer) passUser(ctx context.Context, u store.User) {
+	log := s.log.With("user", u.ID.Hex())
+	cal, err := s.calendarFor(u)
 	if err != nil {
-		s.log.Error("sync: build calendar client", "error", err)
+		log.Error("sync: build calendar client", "error", err)
 		return
 	}
 
 	var calID string
-	if acct.CalendarID != nil {
-		calID = *acct.CalendarID
+	if u.CalendarID != nil {
+		calID = *u.CalendarID
 	} else {
 		calID, err = cal.CreateCalendar(ctx, gcal.CalendarName, gcal.TimeZone)
 		if err != nil {
-			s.handleAccountError(ctx, "create calendar", err)
+			s.handleAccountError(ctx, log, u.ID, "create calendar", err)
 			return
 		}
-		if err := s.st.SetCalendarID(ctx, &calID); err != nil {
-			s.log.Error("sync: save calendar id", "error", err)
+		if err := s.st.SetCalendarID(ctx, u.ID, &calID); err != nil {
+			log.Error("sync: save calendar id", "error", err)
 			return
 		}
-		s.log.Info("sync: created calendar", "calendar_id", calID)
+		log.Info("sync: created calendar", "calendar_id", calID)
 	}
 
-	orders, err := s.st.ListOrdersToSync(ctx, s.now())
+	orders, err := s.st.ListOrdersToSync(ctx, u.ID, s.now())
 	if err != nil {
-		s.log.Error("sync: list orders", "error", err)
+		log.Error("sync: list orders", "error", err)
 		return
 	}
 	for _, o := range orders {
@@ -125,32 +143,35 @@ func (s *Syncer) Pass(ctx context.Context) {
 		case err == nil:
 			continue
 		case errors.Is(err, errCalendarGone):
-			s.log.Warn("sync: calendar was deleted; recreating it and sending every order again")
-			s.resetCalendar(ctx)
+			log.Warn("sync: calendar was deleted; recreating it and sending every order again")
+			if err := s.st.ResetCalendar(ctx, u.ID); err != nil {
+				log.Error("sync: reset calendar", "error", err)
+			}
 			s.Nudge()
 			return
 		case errors.Is(err, gcal.ErrAuth):
-			s.handleAccountError(ctx, "sync order", err)
+			s.handleAccountError(ctx, log, u.ID, "sync order", err)
 			return
 		default:
-			s.recordFailure(ctx, o, err)
+			s.recordFailure(ctx, log, o, err)
 		}
 	}
 }
 
-func (s *Syncer) calendarFor(acct store.GoogleAccount) (gcal.Calendar, error) {
-	token, err := s.box.Open(acct.RefreshTokenEnc)
+func (s *Syncer) calendarFor(u store.User) (gcal.Calendar, error) {
+	token, err := s.box.Open(u.RefreshTokenEnc)
 	if err != nil {
 		return nil, err
 	}
-	if s.cal == nil || s.calToken != string(token) {
-		cal, err := s.newCalendar(string(token))
-		if err != nil {
-			return nil, err
-		}
-		s.cal, s.calToken = cal, string(token)
+	if c, ok := s.clients[u.ID]; ok && c.token == string(token) {
+		return c.cal, nil
 	}
-	return s.cal, nil
+	cal, err := s.newCalendar(string(token))
+	if err != nil {
+		return nil, err
+	}
+	s.clients[u.ID] = client{cal: cal, token: string(token)}
+	return cal, nil
 }
 
 // syncOne brings one order's event in line with the order.
@@ -221,8 +242,8 @@ func (s *Syncer) markSynced(ctx context.Context, o store.Order) error {
 
 // recordFailure marks the order as failed and schedules a retry: 1, 2, 4,
 // 8 ... minutes after each failure, up to an hour.
-func (s *Syncer) recordFailure(ctx context.Context, o store.Order, syncErr error) {
-	s.log.Warn("sync: order failed", "order_id", o.ID, "attempt", o.SyncAttempts+1, "error", syncErr)
+func (s *Syncer) recordFailure(ctx context.Context, log *slog.Logger, o store.Order, syncErr error) {
+	log.Warn("sync: order failed", "order_id", o.ID, "attempt", o.SyncAttempts+1, "error", syncErr)
 	msg := syncErr.Error()
 	if len(msg) > 300 {
 		msg = msg[:300] + "…"
@@ -230,7 +251,7 @@ func (s *Syncer) recordFailure(ctx context.Context, o store.Order, syncErr error
 	next := s.now().Add(Backoff(int(o.SyncAttempts) + 1))
 	err := s.st.MarkOrderSyncFailed(ctx, o.ID, o.Version, msg, next)
 	if err != nil {
-		s.log.Error("sync: record failure", "order_id", o.ID, "error", err)
+		log.Error("sync: record failure", "order_id", o.ID, "error", err)
 	}
 }
 
@@ -245,22 +266,15 @@ func Backoff(attempt int) time.Duration {
 	return min(time.Duration(1<<(attempt-1))*time.Minute, time.Hour)
 }
 
-// handleAccountError deals with failures that affect the whole account.
-func (s *Syncer) handleAccountError(ctx context.Context, what string, err error) {
+// handleAccountError deals with failures that affect a user's whole
+// account.
+func (s *Syncer) handleAccountError(ctx context.Context, log *slog.Logger, userID bson.ObjectID, what string, err error) {
 	if errors.Is(err, gcal.ErrAuth) {
-		s.log.Warn("sync: Google rejected the refresh token; pausing until the user reconnects", "error", err)
-		if err := s.st.SetNeedsReconnect(ctx); err != nil {
-			s.log.Error("sync: set needs_reconnect", "error", err)
+		log.Warn("sync: Google rejected the refresh token; pausing this user until they reconnect", "error", err)
+		if err := s.st.SetNeedsReconnect(ctx, userID); err != nil {
+			log.Error("sync: set needs_reconnect", "error", err)
 		}
 		return
 	}
-	s.log.Error("sync: "+what, "error", err)
-}
-
-// resetCalendar forgets the calendar and every event id, so the next pass
-// creates a new calendar and sends every order again.
-func (s *Syncer) resetCalendar(ctx context.Context) {
-	if err := s.st.ResetCalendar(ctx); err != nil {
-		s.log.Error("sync: reset calendar", "error", err)
-	}
+	log.Error("sync: "+what, "error", err)
 }

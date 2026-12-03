@@ -30,8 +30,10 @@ type testApp struct {
 	t       *testing.T
 	st      *store.Store
 	handler http.Handler
-	session *http.Cookie // sent with every request made through do
-	nudges  int          // how often the sync worker was woken
+	auth    *auth.Auth
+	session *http.Cookie  // sent with every request made through do
+	uid     bson.ObjectID // the user signed in by newTestApp
+	nudges  int           // how often the sync worker was woken
 }
 
 func newTestApp(t *testing.T) *testApp {
@@ -44,16 +46,29 @@ func newTestApp(t *testing.T) *testApp {
 	box, _ := secret.New(base64.StdEncoding.EncodeToString(key))
 	// The sign-in routes aren't exercised here (internal/auth tests them);
 	// these tests only need a valid session.
-	au := auth.New(auth.Config{OAuth: &oauth2.Config{}, AllowedEmail: "user@example.com",
+	au := auth.New(auth.Config{OAuth: &oauth2.Config{},
 		AdminUser: testAdminUser, AdminPassword: testAdminPass}, st, box, log, nil)
-	token, err := au.NewSession(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
 
-	app := &testApp{t: t, st: st, session: &http.Cookie{Name: auth.SessionCookieName, Value: token}}
+	app := &testApp{t: t, st: st, auth: au}
 	app.handler = New(Deps{Store: st, Log: log, Static: testStatic, Auth: au, Nudge: func() { app.nudges++ }})
+	app.uid = app.signInAs("sub-1", "user@example.com")
 	return app
+}
+
+// signInAs creates (or finds) the user for a Google account and switches
+// the test app to a session of theirs.
+func (a *testApp) signInAs(sub, email string) bson.ObjectID {
+	a.t.Helper()
+	u, err := a.st.SignInUser(context.Background(), sub, email, time.Now())
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	token, err := a.auth.NewSession(context.Background(), u.ID)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	a.session = &http.Cookie{Name: auth.SessionCookieName, Value: token}
+	return u.ID
 }
 
 // do sends a request with an optional JSON body and returns the recorder.

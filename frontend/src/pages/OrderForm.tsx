@@ -250,6 +250,7 @@ export function OrderForm({ id, readOnly = false }: { id?: string; readOnly?: bo
       <form onSubmit={submit} noValidate>
         {/* A disabled fieldset disables every control inside it at once. */}
         <fieldset disabled={readOnly} className={`m-0 min-w-0 space-y-6 border-0 p-4 ${readOnly ? 'pb-8' : 'pb-36'}`}>
+          {order?.owner && <p className="text-sm text-stone-500">Conta: {order.owner}</p>}
           <Section title="Cliente">
             <Field id="clientName" label="Nome" required error={err('clientName')}>
               <input {...textProps('clientName')} required autoComplete="off" autoCapitalize="words"

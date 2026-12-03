@@ -3,8 +3,6 @@ services:
     image: ghcr.io/rafael-aba/encomendas-crochet:latest
     pull_policy: always
     ports:
-      # NAS port 8086 -> the app's port 8080 inside the container (the
-      # image sets LISTEN_ADDR=:8080). Only change the left side.
       - "8086:8080"
     environment:
       MONGODB_HOST: "<the NAS's LAN IP>"
@@ -14,7 +12,6 @@ services:
       BASE_URL: "https://<address>"
       GOOGLE_CLIENT_ID: "<client id>.apps.googleusercontent.com"
       GOOGLE_CLIENT_SECRET: "<client secret>"
-      ALLOWED_EMAIL: "<gmail address>"
       TOKEN_KEY: "<32 random bytes, base64>"
       ADMIN_USER: "<admin username>"
       ADMIN_PASSWORD: "<admin password>"

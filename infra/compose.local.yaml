@@ -1,25 +1,18 @@
-# Runs the production image on the Mac with its own MongoDB, to test the
-# container itself: `make local-up` (from the repo root), then
-# http://localhost:8086.
-# Google settings are placeholders, so sign-in can't complete here; use
-# `make run` with your .env for that.
-name: encomendas-local   # Compose project name (otherwise it'd be "infra")
+name: encomendas-local
 
 services:
   app:
-    image: ghcr.io/rafael-aba/encomendas-crochet:local   # built by `make image`
+    image: ghcr.io/rafael-aba/encomendas-crochet:local
     pull_policy: never
     platform: linux/amd64
     ports:
       - "127.0.0.1:8086:8080"
     environment:
-      MONGODB_HOST: mongo   # the MongoDB service below; port defaults to 27017
+      MONGODB_HOST: mongo
       BASE_URL: http://localhost:8086
       GOOGLE_CLIENT_ID: placeholder.apps.googleusercontent.com
       GOOGLE_CLIENT_SECRET: placeholder
-      ALLOWED_EMAIL: user@example.com
-      TOKEN_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=   # test-only key
-      # Test-only admin sign-in at http://localhost:8086/#/admin
+      TOKEN_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       ADMIN_USER: admin
       ADMIN_PASSWORD: local-test-password
     depends_on:

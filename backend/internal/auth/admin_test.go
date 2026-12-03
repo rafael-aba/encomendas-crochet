@@ -40,6 +40,24 @@ func errorOf(t *testing.T, rec *httptest.ResponseRecorder) string {
 	return body["error"]
 }
 
+func TestAdminStatus(t *testing.T) {
+	e := newEnv(t)
+	status := func() bool {
+		rec := httptest.NewRecorder()
+		e.a.AdminStatus(rec, httptest.NewRequest("GET", "/auth/admin-login", nil))
+		var body struct{ Enabled bool }
+		json.Unmarshal(rec.Body.Bytes(), &body)
+		return body.Enabled
+	}
+	if status() {
+		t.Error("enabled without ADMIN_USER")
+	}
+	enableAdmin(e)
+	if !status() {
+		t.Error("not enabled with ADMIN_USER set")
+	}
+}
+
 func TestAdminLoginIsOffByDefault(t *testing.T) {
 	e := newEnv(t)
 	if rec := e.adminLogin(adminUser, adminPass, "10.0.0.1"); rec.Code != http.StatusNotFound {
@@ -59,9 +77,9 @@ func TestAdminLoginCreatesReadOnlySession(t *testing.T) {
 	if cookie == nil || !cookie.HttpOnly || cookie.MaxAge != int((12*time.Hour).Seconds()) {
 		t.Fatalf("cookie = %+v", cookie)
 	}
-	role, ok, _ := e.st.SessionRole(context.Background(), hashToken(cookie.Value), time.Now())
-	if !ok || role != store.RoleAdmin {
-		t.Errorf("session role %q ok=%v, want admin", role, ok)
+	sess, ok, _ := e.st.GetSession(context.Background(), hashToken(cookie.Value), time.Now())
+	if !ok || sess.Role != store.RoleAdmin || !sess.UserID.IsZero() {
+		t.Errorf("session %+v ok=%v, want admin with no user", sess, ok)
 	}
 
 	// The admin session ends after 12 hours.
@@ -159,7 +177,7 @@ func TestReadOnlyForAdmin(t *testing.T) {
 		{store.RoleUser, "DELETE", 200},
 	} {
 		req := httptest.NewRequest(tt.method, "/api/orders", nil)
-		req = req.WithContext(context.WithValue(req.Context(), roleKey{}, tt.role))
+		req = req.WithContext(context.WithValue(req.Context(), sessionKey{}, store.Session{Role: tt.role}))
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		if rec.Code != tt.want {

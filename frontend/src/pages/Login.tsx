@@ -1,6 +1,9 @@
+import { useEffect, useState } from 'react'
+import { api } from '../api'
+
 // Messages for the ?erro= codes the server's sign-in sends back.
 const errors: Record<string, string> = {
-  conta: 'Esta conta do Google não tem acesso a este app.',
+  conta: 'Não foi possível usar esta conta do Google: o e-mail dela não está verificado.',
   agenda: 'É preciso permitir o acesso à agenda para continuar.',
   falha: 'Não foi possível entrar. Tente de novo.',
 }
@@ -8,6 +11,12 @@ const errors: Record<string, string> = {
 export function Login() {
   const code = new URLSearchParams(window.location.search).get('erro')
   const error = code ? (errors[code] ?? errors.falha) : null
+
+  // The admin link only shows when the server has admin sign-in turned on.
+  const [adminEnabled, setAdminEnabled] = useState(false)
+  useEffect(() => {
+    api.adminEnabled().then((r) => setAdminEnabled(r.enabled)).catch(() => {})
+  }, [])
 
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center gap-8 px-6 text-center">
@@ -30,6 +39,12 @@ export function Login() {
       >
         Entrar com Google
       </a>
+
+      {adminEnabled && (
+        <a href="#/admin" className="min-h-10 content-center px-3 text-stone-500 underline">
+          Acesso de administrador
+        </a>
+      )}
     </div>
   )
 }

@@ -63,6 +63,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("GET /auth/login", d.Auth.Login)
 	mux.HandleFunc("GET /auth/callback", d.Auth.Callback)
 	mux.HandleFunc("POST /auth/logout", d.Auth.Logout)
+	mux.HandleFunc("GET /auth/admin-login", d.Auth.AdminStatus)
 	mux.HandleFunc("POST /auth/admin-login", d.Auth.AdminLogin)
 	// Every /api request needs a session; admin sessions are read-only.
 	mux.Handle("/api/", d.Auth.RequireSession(auth.ReadOnlyForAdmin(api)))

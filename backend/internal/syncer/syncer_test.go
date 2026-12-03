@@ -110,11 +110,14 @@ func (f *fakeCalendar) events(t *testing.T) map[string]*calendar.Event {
 }
 
 type env struct {
-	t   *testing.T
-	st  *store.Store
-	cal *fakeCalendar
-	s   *Syncer
-	now time.Time
+	t    *testing.T
+	st   *store.Store
+	box  *secret.Box
+	cal  *fakeCalendar // the main user's Google account
+	cals map[string]*fakeCalendar
+	s    *Syncer
+	now  time.Time
+	uid  bson.ObjectID // the main user
 }
 
 func newEnv(t *testing.T) *env {
@@ -125,23 +128,54 @@ func newEnv(t *testing.T) *env {
 	rand.Read(key)
 	box, _ := secret.New(base64.StdEncoding.EncodeToString(key))
 
-	e := &env{t: t, st: st, cal: newFake(), now: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)}
+	e := &env{t: t, st: st, box: box, cal: newFake(), now: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)}
+	// One fake Google account per refresh token.
+	e.cals = map[string]*fakeCalendar{"refresh": e.cal}
 	e.s = New(st, box, "http://localhost:8080", slog.New(slog.NewTextHandler(io.Discard, nil)),
-		func(string) (gcal.Calendar, error) { return e.cal, nil })
+		func(token string) (gcal.Calendar, error) {
+			if e.cals[token] == nil {
+				e.cals[token] = newFake()
+			}
+			return e.cals[token], nil
+		})
 	e.s.now = func() time.Time { return e.now }
-
-	err := st.SaveGoogleAccount(context.Background(), "user@example.com", box.Seal([]byte("refresh")), e.now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	e.uid = e.addUser("sub-1", "refresh")
 	return e
+}
+
+// addUser signs a user in and connects their calendar with the given
+// refresh token.
+func (e *env) addUser(sub, refreshToken string) bson.ObjectID {
+	e.t.Helper()
+	u, err := e.st.SignInUser(context.Background(), sub, sub+"@example.com", e.now)
+	if err == nil && refreshToken != "" {
+		err = e.st.SaveUserToken(context.Background(), u.ID, e.box.Seal([]byte(refreshToken)), e.now)
+	}
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return u.ID
+}
+
+func (e *env) user(id bson.ObjectID) store.User {
+	e.t.Helper()
+	u, err := e.st.GetUser(context.Background(), id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return u
 }
 
 func (e *env) pass() { e.s.Pass(context.Background()) }
 
 func (e *env) create(client, status string) store.Order {
 	e.t.Helper()
-	o, err := e.st.CreateOrder(context.Background(), store.OrderFields{
+	return e.createFor(e.uid, client, status)
+}
+
+func (e *env) createFor(uid bson.ObjectID, client, status string) store.Order {
+	e.t.Helper()
+	o, err := e.st.CreateOrder(context.Background(), uid, store.OrderFields{
 		ClientName: client, Piece: "Touca", Status: status, DueDate: "2026-12-20",
 	}, e.now.Add(-2*time.Hour))
 	if err != nil {
@@ -167,7 +201,7 @@ func (e *env) count() int64 {
 
 func (e *env) setStatus(id bson.ObjectID, status string) {
 	e.t.Helper()
-	if _, err := e.st.UpdateOrderStatus(context.Background(), id, status, e.now.Add(-time.Hour)); err != nil {
+	if _, err := e.st.UpdateOrderStatus(context.Background(), e.uid, id, status, e.now.Add(-time.Hour)); err != nil {
 		e.t.Fatal(err)
 	}
 }
@@ -178,8 +212,7 @@ func TestFirstPassCreatesCalendarAndInsertsEvent(t *testing.T) {
 
 	e.pass()
 
-	acct, _ := e.st.GetGoogleAccount(context.Background())
-	if acct.CalendarID == nil {
+	if e.user(e.uid).CalendarID == nil {
 		t.Fatal("calendar id not saved")
 	}
 	got := e.get(o.ID)
@@ -260,7 +293,7 @@ func TestSoftDeletedOrderLosesEventAndRow(t *testing.T) {
 	e.pass()
 
 	// It has an event now, so DeleteOrder only marks it.
-	found, err := e.st.DeleteOrder(context.Background(), o.ID, e.now)
+	found, err := e.st.DeleteOrder(context.Background(), e.uid, o.ID, e.now)
 	if err != nil || !found || e.count() != 1 {
 		t.Fatal(found, err, e.count())
 	}
@@ -305,7 +338,7 @@ func TestOrderDeletedDuringInsertLeavesNoEvent(t *testing.T) {
 	e.cal.onInsert = func(string) {
 		e.cal.onInsert = nil
 		// No event id saved yet, so the API deletes it outright.
-		e.st.DeleteOrder(context.Background(), o.ID, e.now)
+		e.st.DeleteOrder(context.Background(), e.uid, o.ID, e.now)
 	}
 
 	e.pass()
@@ -382,8 +415,7 @@ func TestRevokedAccessPausesUntilReconnect(t *testing.T) {
 	e.cal.failNext = errors.Join(gcal.ErrAuth, errors.New("oauth2: invalid_grant"))
 
 	e.pass()
-	acct, _ := e.st.GetGoogleAccount(context.Background())
-	if !acct.NeedsReconnect {
+	if !e.user(e.uid).NeedsReconnect {
 		t.Fatal("needs_reconnect not set")
 	}
 	if got := e.get(o.ID); got.SyncState != "pending" {
@@ -397,13 +429,68 @@ func TestRevokedAccessPausesUntilReconnect(t *testing.T) {
 	}
 }
 
-func TestNoAccountMeansNoWork(t *testing.T) {
+func TestUnconnectedUserIsSkipped(t *testing.T) {
 	e := newEnv(t)
-	e.st.DeleteGoogleAccount(context.Background())
-	e.create("Maria", "waiting")
+	e.pass()                        // the main user's calendar
+	other := e.addUser("sub-2", "") // signed in, never granted calendar access
+	e.createFor(other, "Maria", "waiting")
 	e.pass()
-	if len(e.cal.calls) != 0 {
-		t.Errorf("calls without an account: %v", e.cal.calls)
+	if len(e.cals) != 1 || len(e.cal.calls) != 1 {
+		t.Errorf("calls for a user without access: %v (%d accounts)", e.cal.calls, len(e.cals))
+	}
+}
+
+func TestEachUserSyncsToTheirOwnCalendar(t *testing.T) {
+	e := newEnv(t)
+	other := e.addUser("sub-2", "refresh-2")
+	mine := e.create("Ana", "waiting")
+	theirs := e.createFor(other, "Bia", "ready")
+
+	e.pass()
+
+	a, b := e.user(e.uid), e.user(other)
+	if a.CalendarID == nil || b.CalendarID == nil {
+		t.Fatalf("calendars: %v / %v", a.CalendarID, b.CalendarID)
+	}
+	if ev := e.cal.calendars[*a.CalendarID][*e.get(mine.ID).GoogleEventID]; ev == nil || !strings.Contains(ev.Summary, "Ana") {
+		t.Errorf("main user's event: %+v", ev)
+	}
+	theirCal := e.cals["refresh-2"]
+	if ev := theirCal.calendars[*b.CalendarID][*e.get(theirs.ID).GoogleEventID]; ev == nil || !strings.Contains(ev.Summary, "Bia") {
+		t.Errorf("other user's event: %+v", ev)
+	}
+	if len(e.cal.events(t)) != 1 || len(theirCal.events(t)) != 1 {
+		t.Error("an order went to the wrong account")
+	}
+}
+
+func TestOneUsersProblemsDontStopTheOthers(t *testing.T) {
+	e := newEnv(t)
+	other := e.addUser("sub-2", "refresh-2")
+	e.pass() // both calendars exist
+
+	// The main user revoked access; the other one deleted their calendar.
+	e.cal.failNext = errors.Join(gcal.ErrAuth, errors.New("oauth2: invalid_grant"))
+	e.cals["refresh-2"].calendars = map[string]map[string]*calendar.Event{}
+	e.create("Ana", "waiting")
+	theirs := e.createFor(other, "Bia", "waiting")
+	third := e.addUser("sub-3", "refresh-3")
+	fine := e.createFor(third, "Cora", "waiting")
+
+	e.pass()
+	if !e.user(e.uid).NeedsReconnect {
+		t.Error("main user not marked for reconnect")
+	}
+	if e.user(other).NeedsReconnect {
+		t.Error("other user marked for reconnect")
+	}
+	if got := e.get(fine.ID); got.SyncState != "synced" {
+		t.Errorf("third user's order: %+v", got)
+	}
+
+	e.pass() // the other user's calendar is recreated
+	if got := e.get(theirs.ID); got.SyncState != "synced" {
+		t.Errorf("other user's order after their calendar was recreated: %+v", got)
 	}
 }
 

@@ -1,15 +1,16 @@
 # Encomendas de crochê — design
 
-A small web app for managing crochet orders from a phone. Every order shows
-up in the user's Google Calendar as one event spanning the work, with all the
-order's details in it. The app runs as a container on a home server, and
+A small web app for managing crochet orders from a phone. Each user signs in
+with their own Google account and has their own orders, and every order shows
+up in that user's Google Calendar as one event spanning the work, with all
+the order's details in it. The app runs as a container on a home server, and
 setting it up is in [setup.md](setup.md).
 
 ## Decisions
 
 | Topic | Decision |
 |---|---|
-| **Users** | One user per installation, who signs in with Google (`ALLOWED_EMAIL`). Optionally, a read-only admin who signs in with a username and password |
+| **Users** | Anyone with a Google account who can reach the app signs in with it and becomes a user, with their own orders and their own calendar. Who can reach the app is controlled outside it (network, VPN, proxy). Optionally, a read-only admin who signs in with a username and password and sees every user's orders |
 | **Language** | Brazilian Portuguese in the app and the calendar events. Code and docs are in English |
 | **Device** | Phone-first web app that can be installed on the home screen. Android is the target |
 | **Calendar** | One all-day event per order, from the start date (or the due date, if there is none) to the due date |
@@ -62,12 +63,25 @@ isn't lost.
 
 | Collection | Contents |
 |---|---|
-| `orders` | The fields above, plus sync bookkeeping: `googleEventId`, `syncState` (`pending`/`synced`/`error`), `syncError`, `syncAttempts`, `nextSyncAt`, and a `version` counter that goes up on every change |
-| `google_account` | One document: the connected account's email, the **encrypted** refresh token (AES-256-GCM with `TOKEN_KEY`), the app's calendar id, and a "needs reconnect" flag |
-| `sessions` | One document per login: only the SHA-256 of the cookie value, the role (`user` or `admin`) and the expiry. A TTL index lets MongoDB delete expired sessions |
+| `orders` | The fields above, the owner (`userId`), plus sync bookkeeping: `googleEventId`, `syncState` (`pending`/`synced`/`error`), `syncError`, `syncAttempts`, `nextSyncAt`, and a `version` counter that goes up on every change |
+| `users` | One document per Google account: Google's id for it (`googleSub`, unique), the email, the **encrypted** refresh token (AES-256-GCM with `TOKEN_KEY`), the user's calendar id, and a "needs reconnect" flag |
+| `sessions` | One document per login: only the SHA-256 of the cookie value, the role (`user` or `admin`), the user (none for the admin) and the expiry. A TTL index lets MongoDB delete expired sessions |
+
+**Separation.** Every order query names its owner: a user reads and changes
+only their own orders, and another user's order answers 404 as if it didn't
+exist. Only the admin's reads cover every user. In the store, a read takes an
+`Owner` whose zero value matches nothing, so a forgotten owner can't leak
+orders.
 
 **Startup.** On every start the app creates whatever is missing: the database,
-the three collections, the validator and the indexes. Creating a database user
+the three collections, the validator and the indexes.
+
+**From the single-user version.** If the old `google_account` collection
+exists, startup turns its account into the first user, gives that user every
+order and user session without an owner, then drops the collection. The user
+keeps their calendar and stays signed in; nothing is resent to Google. Their
+next sign-in records their Google id. Each step can run again, so a stop
+halfway is finished on the next start. Creating a database user
 isn't the app's job; that needs admin rights it doesn't have.
 
 **Ids.** Orders use MongoDB ids (24 hex characters). They appear in the app's
@@ -76,7 +90,7 @@ addresses (`#/encomendas/<id>`) and in the link inside each calendar event.
 ## Calendar sync
 
 The app creates its own calendar, **"Encomendas de crochê"** (time zone
-`America/Sao_Paulo`), in the user's account. It uses the
+`America/Sao_Paulo`), in each user's account. It uses the
 `calendar.app.created` scope, so it can't see or change any other calendar.
 
 | Event field | Value |
@@ -89,7 +103,11 @@ The app creates its own calendar, **"Encomendas de crochê"** (time zone
 
 **How the worker behaves:**
 - **When it runs:** a background worker inside the server runs right after
-  every change, and every minute for retries.
+  every change, and every minute for retries. Each pass goes through the
+  users who have calendar access, one after another, with up to 50 orders
+  each.
+- **One user at a time:** a revoked token or deleted calendar affects only
+  that user; the others keep syncing.
 - **Changes:**
   - a new order inserts an event; a changed one updates it
   - a cancelled order removes its event; un-cancelling brings it back
@@ -102,26 +120,35 @@ The app creates its own calendar, **"Encomendas de crochê"** (time zone
 - **Something deleted in Google:** an event deleted by hand is recreated. If
   the whole calendar was deleted, a new one is created and every order is
   sent again.
-- **Access revoked or expired:** syncing pauses, and the app shows a
-  **Reconectar** banner. Signing in again with consent fixes it.
+- **Access revoked or expired:** syncing pauses for that user, and the app
+  shows them a **Reconectar** banner. Signing in again with consent fixes it.
 - **One way only:** edits made in Google Calendar are overwritten by the app's
   next change to that order.
 
 ## Sign-in and security
 
 **User (Google):**
-- **First sign-in:** asks for the calendar scope with offline access and the
-  consent screen. Later sign-ins only show Google's account chooser.
-- **Checks:** PKCE and a one-time state cookie protect the flow. Only a
-  verified email equal to `ALLOWED_EMAIL` (any letter case) gets in. If
-  calendar access was unticked on Google's consent screen, sign-in is refused
-  with a message.
-- **Sessions:** 90 days.
+- **Any account:** every sign-in starts with Google's account chooser, asking
+  only who the user is (`openid email`). Users are told apart by Google's id
+  for the account (`sub`), so a changed email keeps the same user.
+- **Calendar consent:** if that user has never granted calendar access, or
+  Google stopped accepting it, the callback sends them back to Google once
+  more for the calendar scope with offline access and the consent screen,
+  with their account already picked. So the first sign-in has two steps and
+  later ones only the account chooser.
+- **Checks:** PKCE and a one-time state cookie protect each trip. The email
+  must be verified with Google. If calendar access was unticked on Google's
+  consent screen, sign-in is refused with a message.
+- **Sessions:** 90 days, tied to the user.
 
 **Admin (optional):**
 - **Turning it on:** `ADMIN_USER` and `ADMIN_PASSWORD`, at least 12
   characters. If neither is set, admin sign-in is off.
-- **Where:** the page is at `#/admin`, and nothing links to it.
+- **Where:** the page is at `#/admin`. The Google sign-in screen links to it
+  while admin sign-in is on (`GET /auth/admin-login`), and the admin page
+  links back.
+- **Sees everyone:** the admin reads every user's orders, each with its
+  owner's email.
 - **Read-only:** the server refuses every non-GET request from an admin with
   403 "Acesso somente leitura.". The screens hide every editing control. The
   admin can't connect or reconnect Google.
@@ -144,12 +171,13 @@ The app creates its own calendar, **"Encomendas de crochê"** (time zone
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/auth/login` | Start Google sign-in (`?reconnect=1` forces consent) |
-| GET | `/auth/callback` | Finish Google sign-in |
+| GET | `/auth/login` | Start Google sign-in (`?reconnect=1` asks for the calendar consent at once) |
+| GET | `/auth/callback` | Finish Google sign-in, or go back to Google for the calendar consent |
+| GET | `/auth/admin-login` | `{"enabled": true\|false}`: whether admin sign-in is on |
 | POST | `/auth/admin-login` | Admin sign-in (`{"username", "password"}`) |
 | POST | `/auth/logout` | End the session |
-| GET | `/api/me` | `role`, `email`, and `calendar` (`ok` / `reconnect`) |
-| GET | `/api/orders?view=active\|done` | In-progress orders by due date, or delivered/cancelled ones, newest first |
+| GET | `/api/me` | `role`, `email`, and `calendar` (`ok` / `reconnect`) for the signed-in user |
+| GET | `/api/orders?view=active\|done` | The user's in-progress orders by due date, or delivered/cancelled ones, newest first. For the admin, every user's, each with `owner` (an email) |
 | POST | `/api/orders` | Create |
 | GET / PUT / DELETE | `/api/orders/{id}` | Read, replace, delete |
 | PATCH | `/api/orders/{id}/status` | Change only the status |
@@ -157,11 +185,13 @@ The app creates its own calendar, **"Encomendas de crochê"** (time zone
 | GET | `/healthz` | Liveness, used by the container's health check |
 | GET | `/*` | The embedded frontend |
 
-Everything under `/api` needs a session. Admin sessions are read-only.
+Everything under `/api` needs a session and acts on the signed-in user's
+orders. Admin sessions read everyone's and are read-only.
 
 ## Screens (pt-BR, phone-first)
 
-- **Entrar:** "Entrar com Google", with a message for each kind of failure.
+- **Entrar:** "Entrar com Google", with a message for each kind of failure,
+  and an "Acesso de administrador" link while admin sign-in is on.
 - **Administrador** (`#/admin`): username and password.
 - **Encomendas:**
   - two tabs, **Em andamento** and **Concluídas**
@@ -172,7 +202,8 @@ Everything under `/api` needs a session. Admin sessions are read-only.
   - a "+" button adds an order
 - **Encomenda:** one form for new and existing orders, with server errors under
   each field, delete with confirmation, and the sync status.
-- **Admin view:** the same screens, read-only, with a badge in the header.
+- **Admin view:** the same screens, read-only, with a badge in the header,
+  covering every user, with "Conta: <email>" on each order.
 - **Install:** a web app manifest and icon let the app be installed on the home
   screen (HTTPS needed).
 
@@ -187,7 +218,6 @@ Everything under `/api` needs a session. Admin sessions are read-only.
 | `MONGODB_URI` | yes* | Alternative to the settings above, as one connection string |
 | `BASE_URL` | yes | The address the app is opened at (HTTPS in production) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | yes | OAuth client; its redirect URI is `BASE_URL/auth/callback` |
-| `ALLOWED_EMAIL` | yes | The only Google account that can sign in |
 | `TOKEN_KEY` | yes | 32 random bytes, base64 (`make key`) |
 | `ADMIN_USER`, `ADMIN_PASSWORD` | | Both or neither; password 12+ characters |
 | `LISTEN_ADDR` | | Default `127.0.0.1:8080`; the image sets `:8080` |
@@ -252,9 +282,13 @@ encomendas-crochet/
 ## Known limits
 
 - **Sync is one-way:** Google Calendar edits don't come back to the app.
-- **One user per installation.** More people can each run their own
-  installation (another port and database). Sharing orders, or separate
-  accounts in one installation, would need a redesign.
+- **Orders aren't shared.** Each order belongs to one user. Two people
+  working on the same orders would need a redesign (one event per user for
+  each order).
+- **Open sign-in.** Any Google account that can reach the address gets in;
+  limiting access is left to the network in front of the app. There is no
+  way to remove a user from inside the app.
+- **Admin view:** one list of everyone's orders, with no filter by user.
 - **Google's limits:** the Google app is unverified, so each new user sees a
   warning once, and Google caps unverified apps at 100 users.
 - **Admin password:** changing it means editing the setting and restarting.

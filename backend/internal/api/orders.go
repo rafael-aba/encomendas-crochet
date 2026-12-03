@@ -10,6 +10,7 @@ import (
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 
+	"github.com/rafael-aba/encomendas-crochet/backend/internal/auth"
 	"github.com/rafael-aba/encomendas-crochet/backend/internal/store"
 )
 
@@ -43,6 +44,9 @@ type orderJSON struct {
 	UpdatedAt     string  `json:"updatedAt"`
 	SyncState     string  `json:"syncState"` // pending | synced | error
 	SyncError     string  `json:"syncError"`
+	// The owner's email, only in the admin's view: the admin sees every
+	// user's orders.
+	Owner string `json:"owner,omitempty"`
 }
 
 func toJSON(o store.Order) orderJSON {
@@ -193,6 +197,22 @@ func (in orderInput) fields() store.OrderFields {
 
 func now() time.Time { return store.Stamp(time.Now()) }
 
+// The orders a request may read: the user's own, or everyone's for the
+// admin. RequireSession guarantees a user session names its user.
+func readScope(r *http.Request) store.Owner {
+	sess := auth.SessionFrom(r.Context())
+	if sess.Role == store.RoleAdmin {
+		return store.AnyOwner()
+	}
+	return store.OwnedBy(sess.UserID)
+}
+
+// The user a write is for. Admin sessions never get this far: they're
+// read-only (auth.ReadOnlyForAdmin).
+func userOf(r *http.Request) bson.ObjectID { return auth.SessionFrom(r.Context()).UserID }
+
+func isAdmin(r *http.Request) bool { return auth.RoleFrom(r.Context()) == store.RoleAdmin }
+
 // pathID reads {id} from the URL. A malformed id is reported as not found:
 // from the caller's point of view there is no such order either way.
 func pathID(w http.ResponseWriter, r *http.Request) (bson.ObjectID, bool) {
@@ -216,9 +236,9 @@ func (s *server) listOrders(w http.ResponseWriter, r *http.Request) {
 	)
 	switch r.URL.Query().Get("view") {
 	case "", "active":
-		orders, err = s.st.ListOpenOrders(r.Context())
+		orders, err = s.st.ListOpenOrders(r.Context(), readScope(r))
 	case "done":
-		orders, err = s.st.ListDoneOrders(r.Context())
+		orders, err = s.st.ListDoneOrders(r.Context(), readScope(r))
 	default:
 		writeError(w, http.StatusBadRequest, `O parâmetro view deve ser "active" ou "done".`)
 		return
@@ -227,9 +247,17 @@ func (s *server) listOrders(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	var emails map[bson.ObjectID]string
+	if isAdmin(r) {
+		if emails, err = s.st.UserEmails(r.Context()); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+	}
 	out := make([]orderJSON, len(orders))
 	for i, o := range orders {
 		out[i] = toJSON(o)
+		out[i].Owner = emails[o.UserID]
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -240,7 +268,7 @@ func (s *server) createOrder(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	o, err := s.st.CreateOrder(r.Context(), in.fields(), now())
+	o, err := s.st.CreateOrder(r.Context(), userOf(r), in.fields(), now())
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -256,7 +284,7 @@ func (s *server) getOrder(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	o, err := s.st.GetOrder(r.Context(), id)
+	o, err := s.st.GetOrder(r.Context(), readScope(r), id)
 	s.writeOrder(w, r, o, err)
 }
 
@@ -270,7 +298,7 @@ func (s *server) updateOrder(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	o, err := s.st.UpdateOrder(r.Context(), id, in.fields(), now())
+	o, err := s.st.UpdateOrder(r.Context(), userOf(r), id, in.fields(), now())
 	if err == nil {
 		s.nudge()
 	}
@@ -297,7 +325,7 @@ func (s *server) updateOrderStatus(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	o, err := s.st.UpdateOrderStatus(r.Context(), id, in.Status, now())
+	o, err := s.st.UpdateOrderStatus(r.Context(), userOf(r), id, in.Status, now())
 	if err == nil {
 		s.nudge()
 	}
@@ -312,7 +340,7 @@ func (s *server) deleteOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	// Never synced: deleted outright. Has a calendar event: only marked,
 	// and the sync worker finishes (see store.DeleteOrder).
-	found, err := s.st.DeleteOrder(r.Context(), id, now())
+	found, err := s.st.DeleteOrder(r.Context(), userOf(r), id, now())
 	switch {
 	case err != nil:
 		s.internalError(w, r, err)
@@ -325,13 +353,24 @@ func (s *server) deleteOrder(w http.ResponseWriter, r *http.Request) {
 }
 
 // writeOrder sends a single order, or the right error for a failed query.
+// Another user's order is "not found": its existence isn't revealed.
 func (s *server) writeOrder(w http.ResponseWriter, r *http.Request, o store.Order, err error) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeNotFound(w)
+		return
 	case err != nil:
 		s.internalError(w, r, err)
-	default:
-		writeJSON(w, http.StatusOK, toJSON(o))
+		return
 	}
+	out := toJSON(o)
+	if isAdmin(r) {
+		owner, err := s.st.GetUser(r.Context(), o.UserID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			s.internalError(w, r, err)
+			return
+		}
+		out.Owner = owner.Email
+	}
+	writeJSON(w, http.StatusOK, out)
 }

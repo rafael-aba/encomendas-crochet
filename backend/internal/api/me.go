@@ -8,28 +8,30 @@ import (
 	"github.com/rafael-aba/encomendas-crochet/backend/internal/store"
 )
 
-// GET /api/me: who is connected, and whether calendar sync is working.
-// calendar is "ok", or "reconnect" when Google rejected the stored access
-// (or nothing is connected) and the user needs to sign in with consent again.
+// GET /api/me: who is signed in, and whether their calendar sync is
+// working. calendar is "ok", or "reconnect" when Google rejected the stored
+// access and the user needs to sign in with consent again. The admin has no
+// calendar of their own: always "ok".
 func (s *server) me(w http.ResponseWriter, r *http.Request) {
 	out := struct {
 		Role     string `json:"role"`     // "user" or "admin" (read-only)
-		Email    string `json:"email"`    // the connected Google account; empty for the admin
+		Email    string `json:"email"`    // the user's Google account; empty for the admin
 		Calendar string `json:"calendar"` // "ok" or "reconnect"
-	}{Role: auth.RoleFrom(r.Context()), Calendar: "reconnect"}
+	}{Role: auth.RoleFrom(r.Context()), Calendar: "ok"}
 
-	acct, err := s.st.GetGoogleAccount(r.Context())
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-	case err != nil:
-		s.internalError(w, r, err)
-		return
-	default:
-		if out.Role != store.RoleAdmin {
-			out.Email = acct.Email
-		}
-		if !acct.NeedsReconnect {
-			out.Calendar = "ok"
+	if out.Role != store.RoleAdmin {
+		u, err := s.st.GetUser(r.Context(), userOf(r))
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			out.Calendar = "reconnect"
+		case err != nil:
+			s.internalError(w, r, err)
+			return
+		default:
+			out.Email = u.Email
+			if !u.Connected() {
+				out.Calendar = "reconnect"
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -43,7 +45,7 @@ func (s *server) retrySync(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	found, err := s.st.RetryOrderSync(r.Context(), id)
+	found, err := s.st.RetryOrderSync(r.Context(), userOf(r), id)
 	if err != nil {
 		s.internalError(w, r, err)
 		return

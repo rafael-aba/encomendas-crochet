@@ -72,7 +72,13 @@ func run(log *slog.Logger) error {
 	if created := st.Created(); len(created) > 0 {
 		log.Info("database set up", "database", st.Name(), "created", created)
 	}
+	if email := st.Migrated(); email != "" {
+		log.Info("moved the single-user data to the first user", "email", email)
+	}
 	log.Info("database ready", "database", st.Name())
+	if os.Getenv("ALLOWED_EMAIL") != "" {
+		log.Warn("ALLOWED_EMAIL is no longer used: any Google account can sign in; remove the setting")
+	}
 
 	oauthCfg := &oauth2.Config{
 		ClientID:     cfg.GoogleClientID,
@@ -86,7 +92,6 @@ func run(log *slog.Logger) error {
 	})
 	authn := auth.New(auth.Config{
 		OAuth:         oauthCfg,
-		AllowedEmail:  cfg.AllowedEmail,
 		Secure:        cfg.Secure(),
 		UserinfoURL:   auth.GoogleUserinfoURL,
 		AdminUser:     cfg.AdminUser,

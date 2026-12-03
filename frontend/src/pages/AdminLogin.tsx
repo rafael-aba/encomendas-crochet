@@ -4,8 +4,9 @@ import { errorMessage } from '../components/ErrorBar'
 import { inputClass } from '../components/Field'
 
 /**
- * #/admin: sign-in with ADMIN_USER and ADMIN_PASSWORD. Nothing links here;
- * it's bookmarked. The session is read-only.
+ * #/admin: sign-in with ADMIN_USER and ADMIN_PASSWORD, linked from the
+ * Google sign-in screen. The admin reads every user's orders; the session
+ * is read-only.
  */
 export function AdminLogin({ onSignedIn }: { onSignedIn: () => void }) {
   const [username, setUsername] = useState('')
@@ -65,6 +66,10 @@ export function AdminLogin({ onSignedIn }: { onSignedIn: () => void }) {
           {busy ? 'Entrando…' : 'Entrar'}
         </button>
       </form>
+
+      <a href="#/" className="min-h-10 content-center px-3 text-stone-500 underline">
+        Entrar com Google
+      </a>
     </div>
   )
 }

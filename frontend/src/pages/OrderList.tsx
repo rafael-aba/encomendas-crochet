@@ -24,7 +24,8 @@ interface Props {
 }
 
 export function OrderList({ view, me, onLogout }: Props) {
-  // The admin sees everything but changes nothing (the server enforces it too).
+  // The admin sees every user's orders but changes nothing (the server
+  // enforces it too).
   const readOnly = me.role === 'admin'
   const [orders, setOrders] = useState<Order[] | null>(null)
   const [error, setError] = useState<string | null>(null)

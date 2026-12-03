@@ -2,7 +2,7 @@
 //   #/               list, "Em andamento" tab
 //   #/concluidas     list, "Concluídas" tab
 //   #/nova           new order
-//   #/admin          admin sign-in (no link to it anywhere: bookmark it)
+//   #/admin          admin sign-in (linked from the Google sign-in screen)
 //   #/encomendas/<id>  edit an order; the id is 24 hex characters (the
 //                      calendar event's "Abrir no app" link points here)
 //

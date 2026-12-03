@@ -77,10 +77,13 @@ never committed. Then replace each `<…>` placeholder in the copy:
   step 2.
 - **`BASE_URL`:** the HTTPS address the app is opened at.
 - **`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`:** from step 3.
-- **`ALLOWED_EMAIL`:** the Gmail address of the person who uses the app.
 - **`TOKEN_KEY`:** from `make key`.
 - **Optional, `ADMIN_USER` and `ADMIN_PASSWORD`:** see
   [Admin sign-in](#admin-sign-in-optional). Remove both lines to turn it off.
+
+**Who can sign in:** anyone who can open the address and has a Google
+account. Each person gets their own orders and their own calendar. Control
+access through who can reach the address (your network, VPN or proxy).
 
 When writing values:
 - Keep the quotes around them.
@@ -94,31 +97,35 @@ When writing values:
 1. **Apps → Discover Apps → ⋮ → Install via YAML.** Name it `encomendas`,
    paste your filled-in `infra/truenas.private.yaml`, and save.
 2. Check the app's log (**Apps → encomendas → Logs**). On the first start you
-   should see `database set up … created=[orders google_account sessions]`,
+   should see `database set up … created=[orders users sessions]`,
    then `database ready` and `listening`.
 3. Point your HTTPS setup at `http://<NAS>:8086`.
 
-## 6. The user's phone
+## 6. Each user's phone
 
 1. The user opens the HTTPS address in Chrome and taps **Entrar com Google**.
-2. They pick their Google account and allow calendar access. On the "app not
-   verified" screen: **Avançado → Acessar Encomendas**. A calendar called
-   **Encomendas de crochê** appears in their Google Calendar.
+2. They pick their Google account. The first time, Google asks a second time,
+   now for calendar access: they allow it. On the "app not verified" screen:
+   **Avançado → Acessar Encomendas**. A calendar called **Encomendas de
+   crochê** appears in their Google Calendar.
 3. **Chrome ⋮ → Instalar app.**
 
-Changes go in the app: edits made directly in Google Calendar get overwritten.
+Each user sees only their own orders. Changes go in the app: edits made
+directly in Google Calendar get overwritten.
 
 ## Admin sign-in (optional)
 
-A read-only way in for you, with no Google account: you see every order and
-its details, but can't change anything.
+A read-only way in for you, with no Google account: you see every user's
+orders and their details, each marked with its user's email, but can't change
+anything.
 
 1. In the app's YAML, fill in `ADMIN_USER` and `ADMIN_PASSWORD` (12+
    characters) and save the app. Remove both lines, or leave both empty, to
    keep it off.
-2. Open `https://YOUR-ADDRESS/#/admin`. Nothing links there, so bookmark it.
-   Use the HTTPS address: over the plain `:8086` port, the password would
-   cross your network unencrypted.
+2. On the sign-in screen, tap **Acesso de administrador** (shown only while
+   admin sign-in is on), or open `https://YOUR-ADDRESS/#/admin`. Use the HTTPS
+   address: over the plain `:8086` port, the password would cross your
+   network unencrypted.
 3. **Sessions** last 12 hours. **Sair** returns to the admin page.
 
 **If it locks:** after 5 wrong passwords from one address, or 20 overall,
@@ -134,15 +141,29 @@ YAML (**Apps → encomendas → Edit**) and save.
 To go back to an earlier build, set `image:` to one of its date tags in the
 app's YAML. The tags are listed on the package page on GitHub.
 
-## Upgrading from the earlier version
+## Upgrading from the single-user version
+
+Installations from before multiple users had one user, set by
+`ALLOWED_EMAIL`. The new version moves that user's data over by itself:
+
+1. Update as above. On the first start the log shows `moved the single-user
+   data to the first user`. That account keeps its orders, its calendar and
+   its sign-in: nothing is sent to Google again.
+2. Remove the `ALLOWED_EMAIL` line from the app's YAML. While it's there, the
+   log warns that it's no longer used.
+3. Other people can now sign in, each with their own Google account.
+
+Google caps apps that aren't verified at 100 users.
+
+## Upgrading from the SQLite version
 
 The earlier version (SQLite, with its own HTTPS container) keeps running until
 step 4 below. Orders aren't copied over: the user re-enters them.
 
 1. Do steps 1 and 2 above (image and MongoDB user).
 2. **Prepare the new YAML,** as in step 4:
-   - copy the Google settings, `ALLOWED_EMAIL` and `TOKEN_KEY` over from your
-     current `app.env`
+   - copy the Google settings and `TOKEN_KEY` over from your current
+     `app.env`
    - set `BASE_URL` to the HTTPS address in front of port 8086
 3. **Google client:** add the new redirect URI.
 4. **TrueNAS: Apps → encomendas → Edit.** Replace the whole YAML with your
@@ -173,10 +194,10 @@ step 4 below. Orders aren't copied over: the user re-enters them.
 | `missing environment variables` | A setting in the YAML's `environment:` is missing or still empty |
 | `Authentication failed` right after setting a password that contains `$` | Write each `$` as `$$` in the YAML |
 | TrueNAS can't pull the image (`denied` / `unauthorized`) | The package is still private: step 1.2 |
-| "Esta conta do Google não tem acesso" | `ALLOWED_EMAIL` must be exactly the user's address |
+| "o e-mail dela não está verificado" on sign-in | That Google account's email isn't verified with Google. Use another account, or verify it in the Google account settings |
 | Google says `redirect_uri_mismatch` | The Google client's redirect URI must equal `BASE_URL` + `/auth/callback` |
 | Sign-in loops back to the login screen | The plain `http://…:8086` address was opened. Login only works through the HTTPS `BASE_URL` |
 | Admin page says "O acesso de administrador está desativado." | `ADMIN_USER` / `ADMIN_PASSWORD` are missing or empty in the YAML |
 | Container exits with `ADMIN_PASSWORD must be at least 12 characters` | Use a longer password, or remove both admin lines |
-| Orange "Reconectar" banner | Google access was revoked or expired. The user taps **Reconectar** |
+| Orange "Reconectar" banner | That user's Google access was revoked or expired. They tap **Reconectar**; other users aren't affected |
 | "não sincronizado" on an order | Open the order to see Google's error; **Tentar sincronizar agora** retries. The app also retries by itself |

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"golang.org/x/oauth2"
 
 	"github.com/rafael-aba/encomendas-crochet/backend/internal/gcal"
@@ -22,12 +23,13 @@ import (
 	"github.com/rafael-aba/encomendas-crochet/backend/internal/testmongo"
 )
 
-const allowed = "user@example.com"
+const userEmail = "user@example.com"
 
 // fakeGoogle stands in for Google's token and userinfo endpoints. Each
 // test sets what the next sign-in returns.
 type fakeGoogle struct {
 	srv           *httptest.Server
+	sub           string
 	email         string
 	verified      bool
 	grantedScopes string
@@ -37,7 +39,7 @@ type fakeGoogle struct {
 
 func newFakeGoogle(t *testing.T) *fakeGoogle {
 	f := &fakeGoogle{
-		email: allowed, verified: true, refreshToken: "refresh-1",
+		sub: "sub-1", email: userEmail, verified: true, refreshToken: "refresh-1",
 		grantedScopes: "openid https://www.googleapis.com/auth/userinfo.email " + gcal.Scope,
 	}
 	mux := http.NewServeMux()
@@ -60,7 +62,7 @@ func newFakeGoogle(t *testing.T) *fakeGoogle {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		json.NewEncoder(w).Encode(map[string]any{"email": f.email, "email_verified": f.verified})
+		json.NewEncoder(w).Encode(map[string]any{"sub": f.sub, "email": f.email, "email_verified": f.verified})
 	})
 	f.srv = httptest.NewServer(mux)
 	t.Cleanup(f.srv.Close)
@@ -91,10 +93,31 @@ func newEnv(t *testing.T) *env {
 			Endpoint:    oauth2.Endpoint{AuthURL: g.srv.URL + "/auth", TokenURL: g.srv.URL + "/token", AuthStyle: oauth2.AuthStyleInParams},
 			RedirectURL: "http://localhost:8080/auth/callback",
 		},
-		AllowedEmail: allowed,
-		UserinfoURL:  g.srv.URL + "/userinfo",
+		UserinfoURL: g.srv.URL + "/userinfo",
 	}, st, box, slog.New(slog.NewTextHandler(io.Discard, nil)), func() { e.connected++ })
 	return e
+}
+
+// toGoogle reads a redirect to Google: its URL and the state cookie set
+// with it. ok is false if the response isn't one.
+func (e *env) toGoogle(rec *httptest.ResponseRecorder) (u *url.URL, cookie *http.Cookie, ok bool) {
+	e.t.Helper()
+	loc := rec.Header().Get("Location")
+	if rec.Code != http.StatusFound || !strings.HasPrefix(loc, e.google.srv.URL+"/auth") {
+		return nil, nil, false
+	}
+	u, _ = url.Parse(loc)
+	// The callback clears the old state cookie before setting a new one:
+	// the last one wins, as in a browser.
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == stateCookie && c.Value != "" {
+			cookie = c
+		}
+	}
+	if cookie == nil {
+		e.t.Fatal("redirect to Google without a state cookie")
+	}
+	return u, cookie, true
 }
 
 // login runs GET /auth/login and returns Google's URL and the state cookie.
@@ -102,17 +125,11 @@ func (e *env) login(query string) (*url.URL, *http.Cookie) {
 	e.t.Helper()
 	rec := httptest.NewRecorder()
 	e.a.Login(rec, httptest.NewRequest("GET", "/auth/login"+query, nil))
-	if rec.Code != http.StatusFound {
-		e.t.Fatalf("login status %d", rec.Code)
+	u, cookie, ok := e.toGoogle(rec)
+	if !ok {
+		e.t.Fatalf("login: %d -> %q", rec.Code, rec.Header().Get("Location"))
 	}
-	u, _ := url.Parse(rec.Header().Get("Location"))
-	for _, c := range rec.Result().Cookies() {
-		if c.Name == stateCookie {
-			return u, c
-		}
-	}
-	e.t.Fatal("no state cookie")
-	return nil, nil
+	return u, cookie
 }
 
 // callback runs GET /auth/callback as if Google had redirected back.
@@ -127,10 +144,19 @@ func (e *env) callback(params url.Values, cookie *http.Cookie) *httptest.Respons
 	return rec
 }
 
-// signIn goes through login and a successful-looking callback.
-func (e *env) signIn(query string) *httptest.ResponseRecorder {
-	u, cookie := e.login(query)
+// approve answers Google's redirect as if the user agreed.
+func (e *env) approve(u *url.URL, cookie *http.Cookie) *httptest.ResponseRecorder {
 	return e.callback(url.Values{"code": {"good-code"}, "state": {u.Query().Get("state")}}, cookie)
+}
+
+// signIn goes through login and the callback, following a second trip to
+// Google for the calendar consent if the app asks for one.
+func (e *env) signIn(query string) *httptest.ResponseRecorder {
+	rec := e.approve(e.login(query))
+	if u, cookie, ok := e.toGoogle(rec); ok {
+		rec = e.approve(u, cookie)
+	}
+	return rec
 }
 
 func sessionFrom(rec *httptest.ResponseRecorder) *http.Cookie {
@@ -151,43 +177,78 @@ func expectRedirect(t *testing.T, rec *httptest.ResponseRecorder, want string) {
 
 // protected returns the status a /api request gets with the given cookie.
 func (e *env) protected(c *http.Cookie) int {
+	code, _ := e.sessionOf(c)
+	return code
+}
+
+// sessionOf returns the status a /api request gets with the given cookie,
+// and the session RequireSession passed on.
+func (e *env) sessionOf(c *http.Cookie) (int, store.Session) {
 	req := httptest.NewRequest("GET", "/api/orders", nil)
 	if c != nil {
 		req.AddCookie(c)
 	}
 	rec := httptest.NewRecorder()
-	e.a.RequireSession(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})).ServeHTTP(rec, req)
-	return rec.Code
+	var sess store.Session
+	e.a.RequireSession(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sess = SessionFrom(r.Context())
+	})).ServeHTTP(rec, req)
+	return rec.Code, sess
 }
 
-func TestFirstLoginAsksForCalendarAndStoresToken(t *testing.T) {
-	e := newEnv(t)
-	u, cookie := e.login("")
-
-	q := u.Query()
-	if !strings.Contains(q.Get("scope"), gcal.Scope) || q.Get("access_type") != "offline" || q.Get("prompt") != "consent" {
-		t.Errorf("first login URL lacks the calendar consent: %s", u)
+// user reads the user stored for the fake's current Google account.
+func (e *env) user() store.User {
+	e.t.Helper()
+	u, err := e.st.SignInUser(context.Background(), e.google.sub, e.google.email, time.Now())
+	if err != nil {
+		e.t.Fatal(err)
 	}
-	if q.Get("code_challenge") == "" || q.Get("code_challenge_method") != "S256" || q.Get("login_hint") != allowed {
-		t.Errorf("missing PKCE or login_hint: %s", u)
+	return u
+}
+
+func TestFirstSignInAsksWhoThenForCalendar(t *testing.T) {
+	e := newEnv(t)
+
+	// First, only who the user is.
+	u, cookie := e.login("")
+	q := u.Query()
+	if strings.Contains(q.Get("scope"), gcal.Scope) || q.Get("access_type") != "" || q.Get("prompt") != "select_account" {
+		t.Errorf("first step asked for too much: %s", u)
+	}
+	if q.Get("code_challenge") == "" || q.Get("code_challenge_method") != "S256" || q.Has("login_hint") {
+		t.Errorf("missing PKCE, or an unexpected login_hint: %s", u)
 	}
 	if !cookie.HttpOnly || cookie.Path != "/auth/callback" || cookie.SameSite != http.SameSiteLaxMode {
 		t.Errorf("state cookie = %+v", cookie)
 	}
 
-	rec := e.callback(url.Values{"code": {"good-code"}, "state": {q.Get("state")}}, cookie)
+	// A new user: back to Google for the calendar, same account picked.
+	rec := e.approve(u, cookie)
+	if sessionFrom(rec) != nil {
+		t.Error("session created before calendar access")
+	}
+	u2, cookie2, ok := e.toGoogle(rec)
+	if !ok {
+		t.Fatalf("new user not sent back to Google: %d -> %q", rec.Code, rec.Header().Get("Location"))
+	}
+	q = u2.Query()
+	if !strings.Contains(q.Get("scope"), gcal.Scope) || q.Get("access_type") != "offline" || q.Get("prompt") != "consent" || q.Get("login_hint") != userEmail {
+		t.Errorf("second step lacks the calendar consent: %s", u2)
+	}
+	if q.Get("state") == u.Query().Get("state") {
+		t.Error("state reused")
+	}
+
+	rec = e.approve(u2, cookie2)
 	expectRedirect(t, rec, "/")
 	if !e.google.sawVerifier {
 		t.Error("code exchange didn't send the PKCE verifier")
 	}
 
-	acct, err := e.st.GetGoogleAccount(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	token, err := e.box.Open(acct.RefreshTokenEnc)
-	if err != nil || string(token) != "refresh-1" || acct.Email != allowed {
-		t.Errorf("stored account: %s / %q / %v", acct.Email, token, err)
+	user := e.user()
+	token, err := e.box.Open(user.RefreshTokenEnc)
+	if err != nil || string(token) != "refresh-1" || user.Email != userEmail || !user.Connected() {
+		t.Errorf("stored user: %+v / %q / %v", user, token, err)
 	}
 	if e.connected != 1 {
 		t.Errorf("sync worker woken %d times, want 1", e.connected)
@@ -197,24 +258,19 @@ func TestFirstLoginAsksForCalendarAndStoresToken(t *testing.T) {
 	if session == nil || !session.HttpOnly || session.SameSite != http.SameSiteLaxMode {
 		t.Fatalf("session cookie = %+v", session)
 	}
-	if code := e.protected(session); code != http.StatusOK {
-		t.Errorf("protected route with session: %d", code)
+	code, sess := e.sessionOf(session)
+	if code != http.StatusOK || sess.Role != store.RoleUser || sess.UserID != user.ID {
+		t.Errorf("protected route with session: %d %+v, want user %s", code, sess, user.ID.Hex())
 	}
 }
 
-func TestLaterLoginOnlyAsksWhoSheIs(t *testing.T) {
+func TestLaterSignInOnlyAsksWho(t *testing.T) {
 	e := newEnv(t)
 	e.signIn("")
 
-	u, _ := e.login("")
-	q := u.Query()
-	if strings.Contains(q.Get("scope"), gcal.Scope) || q.Get("access_type") != "" || q.Get("prompt") != "select_account" {
-		t.Errorf("later login asked for too much: %s", u)
-	}
-
-	// Signing in again this way leaves the stored token alone.
+	// Signing in again needs one trip to Google and leaves the token alone.
 	e.google.refreshToken = ""
-	rec := e.signIn("")
+	rec := e.approve(e.login(""))
 	expectRedirect(t, rec, "/")
 	if sessionFrom(rec) == nil {
 		t.Error("no session")
@@ -222,54 +278,82 @@ func TestLaterLoginOnlyAsksWhoSheIs(t *testing.T) {
 	if e.connected != 1 {
 		t.Errorf("worker woken %d times, want 1", e.connected)
 	}
+	if token, _ := e.box.Open(e.user().RefreshTokenEnc); string(token) != "refresh-1" {
+		t.Errorf("token = %q", token)
+	}
 }
 
 func TestReconnectAsksForConsentAgain(t *testing.T) {
 	e := newEnv(t)
 	e.signIn("")
-	e.st.SetNeedsReconnect(context.Background())
+	e.st.SetNeedsReconnect(context.Background(), e.user().ID)
 
-	u, _ := e.login("")
-	if u.Query().Get("prompt") != "consent" {
-		t.Fatalf("needs_reconnect should force consent: %s", u)
+	rec := e.approve(e.login(""))
+	u, _, ok := e.toGoogle(rec)
+	if !ok || u.Query().Get("prompt") != "consent" {
+		t.Fatalf("needs_reconnect should send the user to the consent screen: %d -> %q", rec.Code, rec.Header().Get("Location"))
 	}
 	e.google.refreshToken = "refresh-2"
 	expectRedirect(t, e.signIn(""), "/")
 
-	acct, _ := e.st.GetGoogleAccount(context.Background())
-	token, _ := e.box.Open(acct.RefreshTokenEnc)
-	if acct.NeedsReconnect || string(token) != "refresh-2" {
-		t.Errorf("after reconnect: needs_reconnect=%v token=%q", acct.NeedsReconnect, token)
+	user := e.user()
+	token, _ := e.box.Open(user.RefreshTokenEnc)
+	if user.NeedsReconnect || string(token) != "refresh-2" {
+		t.Errorf("after reconnect: needs_reconnect=%v token=%q", user.NeedsReconnect, token)
 	}
 
-	if u, _ := e.login("?reconnect=1"); u.Query().Get("prompt") != "consent" {
-		t.Error("?reconnect=1 should force consent")
+	if u, _ := e.login("?reconnect=1"); u.Query().Get("prompt") != "consent" || !strings.Contains(u.Query().Get("scope"), gcal.Scope) {
+		t.Error("?reconnect=1 should ask for the consent straight away")
 	}
 }
 
-func TestOtherAccountIsRejected(t *testing.T) {
+func TestEachGoogleAccountIsItsOwnUser(t *testing.T) {
 	e := newEnv(t)
-	e.google.email = "intruso@example.com"
-	rec := e.signIn("")
-	expectRedirect(t, rec, "/?erro=conta")
-	if sessionFrom(rec) != nil {
-		t.Error("session created for the wrong account")
+	recA := e.signIn("")
+	a := e.user()
+
+	e.google.sub, e.google.email, e.google.refreshToken = "sub-2", "Outra@Example.com", "refresh-b"
+	recB := e.signIn("")
+	b := e.user()
+
+	if a.ID == b.ID || b.Email != "outra@example.com" {
+		t.Fatalf("users: %+v / %+v", a, b)
 	}
-	if _, err := e.st.GetGoogleAccount(context.Background()); err != store.ErrNotFound {
-		t.Errorf("account stored for the wrong account: %v", err)
+	if e.connected != 2 {
+		t.Errorf("worker woken %d times, want 2", e.connected)
+	}
+	_, sessA := e.sessionOf(sessionFrom(recA))
+	_, sessB := e.sessionOf(sessionFrom(recB))
+	if sessA.UserID != a.ID || sessB.UserID != b.ID {
+		t.Errorf("sessions: %+v / %+v", sessA, sessB)
+	}
+	// The first user's token is untouched.
+	if token, _ := e.box.Open(a.RefreshTokenEnc); string(token) != "refresh-1" {
+		t.Errorf("first user's token = %q", token)
 	}
 }
 
-func TestEmailCaseDoesNotMatter(t *testing.T) {
+func TestChangedEmailKeepsTheUser(t *testing.T) {
 	e := newEnv(t)
-	e.google.email = "User@Example.com"
+	e.signIn("")
+	before := e.user()
+
+	e.google.email = "novo@example.com"
 	expectRedirect(t, e.signIn(""), "/")
+	after := e.user()
+	if after.ID != before.ID || after.Email != "novo@example.com" {
+		t.Errorf("after email change: %+v, want the same user with the new email", after)
+	}
 }
 
 func TestUnverifiedEmailIsRejected(t *testing.T) {
 	e := newEnv(t)
 	e.google.verified = false
-	expectRedirect(t, e.signIn(""), "/?erro=conta")
+	rec := e.signIn("")
+	expectRedirect(t, rec, "/?erro=conta")
+	if sessionFrom(rec) != nil {
+		t.Error("session created for an unverified account")
+	}
 }
 
 func TestUntickedCalendarPermission(t *testing.T) {
@@ -293,28 +377,6 @@ func TestCallbackRejectsBadState(t *testing.T) {
 	expectRedirect(t, e.callback(url.Values{"code": {"bad-code"}, "state": {state}}, cookie), "/?erro=falha")
 }
 
-func TestConnectingAnotherAccountRebuildsCalendar(t *testing.T) {
-	e := newEnv(t)
-	ctx := context.Background()
-	now := time.Now()
-	e.st.SaveGoogleAccount(ctx, "antiga@example.com", e.box.Seal([]byte("old")), now)
-	oldCal, oldEvt := "old-cal", "old-evt"
-	e.st.SetCalendarID(ctx, &oldCal)
-	o, _ := e.st.CreateOrder(ctx, store.OrderFields{ClientName: "Ana", Piece: "Touca", Status: "waiting", DueDate: "2026-12-20"}, now)
-	e.st.SetOrderEventID(ctx, o.ID, &oldEvt)
-
-	expectRedirect(t, e.signIn("?reconnect=1"), "/")
-
-	acct, _ := e.st.GetGoogleAccount(ctx)
-	if acct.Email != allowed || acct.CalendarID != nil {
-		t.Errorf("account after switch: %s, calendar %v", acct.Email, acct.CalendarID)
-	}
-	got, _ := e.st.GetOrder(ctx, o.ID)
-	if got.GoogleEventID != nil || got.SyncState != "pending" {
-		t.Errorf("order not reset: %+v", got)
-	}
-}
-
 func TestRequireSession(t *testing.T) {
 	e := newEnv(t)
 	if code := e.protected(nil); code != http.StatusUnauthorized {
@@ -324,7 +386,7 @@ func TestRequireSession(t *testing.T) {
 		t.Errorf("unknown session: %d", code)
 	}
 
-	token, _ := e.a.NewSession(context.Background())
+	token, _ := e.a.NewSession(context.Background(), bson.NewObjectID())
 	cookie := &http.Cookie{Name: sessionCookie, Value: token}
 	if code := e.protected(cookie); code != http.StatusOK {
 		t.Errorf("valid session: %d", code)
@@ -341,7 +403,7 @@ func TestRequireSession(t *testing.T) {
 
 func TestSessionStoredOnlyAsHash(t *testing.T) {
 	e := newEnv(t)
-	token, _ := e.a.NewSession(context.Background())
+	token, _ := e.a.NewSession(context.Background(), bson.NewObjectID())
 	now := time.Now()
 	if ok, _ := e.st.SessionIsValid(context.Background(), hashToken(token), now); !ok {
 		t.Fatal("session not stored under its hash")
@@ -353,7 +415,7 @@ func TestSessionStoredOnlyAsHash(t *testing.T) {
 
 func TestLogout(t *testing.T) {
 	e := newEnv(t)
-	token, _ := e.a.NewSession(context.Background())
+	token, _ := e.a.NewSession(context.Background(), bson.NewObjectID())
 	cookie := &http.Cookie{Name: sessionCookie, Value: token}
 
 	// Not JSON: refused, session still valid.

@@ -13,7 +13,6 @@ func base(t *testing.T) {
 		"BASE_URL":             "https://localhost:8443",
 		"GOOGLE_CLIENT_ID":     "id",
 		"GOOGLE_CLIENT_SECRET": "secret",
-		"ALLOWED_EMAIL":        "user@example.com",
 		"TOKEN_KEY":            "key",
 		// Cleared so the developer's own environment can't leak in.
 		"MONGODB_URI": "", "MONGODB_HOST": "", "MONGODB_PORT": "", "MONGODB_DATABASE": "",

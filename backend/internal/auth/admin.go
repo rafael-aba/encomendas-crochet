@@ -17,9 +17,17 @@ import (
 // every day like the user.
 const adminSessionTTL = 12 * time.Hour
 
+// AdminStatus (GET /auth/admin-login) tells the sign-in screen whether to
+// offer the admin sign-in: {"enabled": true|false}.
+func (a *Auth) AdminStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]bool{"enabled": a.cfg.AdminUser != ""})
+}
+
 // AdminLogin (POST /auth/admin-login) signs the admin in with ADMIN_USER
 // and ADMIN_PASSWORD, sent as JSON {"username": "...", "password": "..."}.
-// The resulting session is read-only (see ReadOnlyForAdmin).
+// The admin reads every user's orders, and the session is read-only (see
+// ReadOnlyForAdmin).
 func (a *Auth) AdminLogin(w http.ResponseWriter, r *http.Request) {
 	if a.cfg.AdminUser == "" {
 		writeJSONError(w, http.StatusNotFound, "O acesso de administrador está desativado.")
@@ -53,7 +61,7 @@ func (a *Auth) AdminLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	a.attempts.succeeded(addr)
 
-	token, err := a.newSession(r.Context(), store.RoleAdmin, adminSessionTTL)
+	token, err := a.newSession(r.Context(), store.RoleAdmin, nil, adminSessionTTL)
 	if err != nil {
 		a.log.Error("admin sign-in: create session", "error", err)
 		writeJSONError(w, http.StatusInternalServerError, "Algo deu errado. Tente de novo.")
@@ -86,16 +94,20 @@ func clientAddr(r *http.Request) string {
 }
 
 // ---------------------------------------------------------------------------
-// Roles in requests
+// Sessions in requests
 
-type roleKey struct{}
+type sessionKey struct{}
 
-// RoleFrom returns the signed-in role (store.RoleUser or store.RoleAdmin)
-// that RequireSession put in the request context, or "" outside /api.
-func RoleFrom(ctx context.Context) string {
-	role, _ := ctx.Value(roleKey{}).(string)
-	return role
+// SessionFrom returns the session RequireSession put in the request
+// context: the role (store.RoleUser or store.RoleAdmin) and, for a user,
+// who they are. Outside /api it is the zero Session.
+func SessionFrom(ctx context.Context) store.Session {
+	sess, _ := ctx.Value(sessionKey{}).(store.Session)
+	return sess
 }
+
+// RoleFrom returns the signed-in role, or "" outside /api.
+func RoleFrom(ctx context.Context) string { return SessionFrom(ctx).Role }
 
 // ReadOnlyForAdmin lets admin sessions read but not change anything: every
 // request from an admin other than GET or HEAD is refused. It must sit

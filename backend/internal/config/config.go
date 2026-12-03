@@ -26,7 +26,6 @@ type Config struct {
 	BaseURL            string
 	GoogleClientID     string
 	GoogleClientSecret string
-	AllowedEmail       string // the only Google account that may log in
 	TokenKey           string // base64 of 32 bytes; see internal/secret
 
 	// ADMIN_USER and ADMIN_PASSWORD enable the read-only admin sign-in at
@@ -53,7 +52,6 @@ func Load() (Config, error) {
 		BaseURL:            strings.TrimRight(os.Getenv("BASE_URL"), "/"),
 		GoogleClientID:     os.Getenv("GOOGLE_CLIENT_ID"),
 		GoogleClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"),
-		AllowedEmail:       strings.TrimSpace(os.Getenv("ALLOWED_EMAIL")),
 		TokenKey:           os.Getenv("TOKEN_KEY"),
 		AdminUser:          strings.TrimSpace(os.Getenv("ADMIN_USER")),
 		AdminPassword:      os.Getenv("ADMIN_PASSWORD"),
@@ -64,7 +62,6 @@ func Load() (Config, error) {
 		"BASE_URL":             c.BaseURL,
 		"GOOGLE_CLIENT_ID":     c.GoogleClientID,
 		"GOOGLE_CLIENT_SECRET": c.GoogleClientSecret,
-		"ALLOWED_EMAIL":        c.AllowedEmail,
 		"TOKEN_KEY":            c.TokenKey,
 	} {
 		if value == "" {

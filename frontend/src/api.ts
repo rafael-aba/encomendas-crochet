@@ -46,6 +46,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 export const api = {
   me: () => request<Me>('GET', '/api/me'),
   logout: () => request<void>('POST', '/auth/logout', {}),
+  adminEnabled: () => request<{ enabled: boolean }>('GET', '/auth/admin-login'),
   adminLogin: (username: string, password: string) =>
     request<void>('POST', '/auth/admin-login', { username, password }),
   retrySync: (id: string) => request<void>('POST', `/api/orders/${id}/sync`, {}),

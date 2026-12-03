@@ -26,18 +26,27 @@ func (a *testApp) signInAsAdmin() {
 func TestAdminCanReadButNotWrite(t *testing.T) {
 	app := newTestApp(t)
 	o := app.create(validOrder()) // as the user
+	app.signInAs("sub-2", "Outra@Example.com")
+	theirs := app.create(validOrder())
 
 	app.signInAsAdmin()
 
-	// Reading works.
-	expectStatus(t, app.do("GET", "/api/orders", nil), http.StatusOK)
+	// Reading works, across every user, with each order's owner.
+	list := decode[[]orderJSON](t, app.do("GET", "/api/orders", nil))
+	owners := map[string]string{}
+	for _, l := range list {
+		owners[l.ID] = l.Owner
+	}
+	if len(list) != 2 || owners[o.ID] != "user@example.com" || owners[theirs.ID] != "outra@example.com" {
+		t.Errorf("admin list = %+v", list)
+	}
 	expectStatus(t, app.do("GET", "/api/orders?view=done", nil), http.StatusOK)
-	if got := decode[orderJSON](t, app.do("GET", path(o), nil)); got.ID != o.ID {
+	if got := decode[orderJSON](t, app.do("GET", path(o), nil)); got.ID != o.ID || got.Owner != "user@example.com" {
 		t.Errorf("GET order = %+v", got)
 	}
 	me := decode[meJSON](t, app.do("GET", "/api/me", nil))
-	if me.Role != "admin" || me.Email != "" {
-		t.Errorf("/api/me = %+v, want role admin and no email", me)
+	if me != (meJSON{"admin", "", "ok"}) {
+		t.Errorf("/api/me = %+v, want role admin, no email, calendar ok", me)
 	}
 
 	// Every write is refused, and nothing changes.
@@ -62,8 +71,8 @@ func TestAdminCanReadButNotWrite(t *testing.T) {
 	if got := decode[orderJSON](t, app.do("GET", path(o), nil)); got.Status != o.Status || got.Piece != o.Piece {
 		t.Errorf("order changed by admin: %+v", got)
 	}
-	if list := decode[[]orderJSON](t, app.do("GET", "/api/orders", nil)); len(list) != 1 {
-		t.Errorf("%d orders, want 1", len(list))
+	if list := decode[[]orderJSON](t, app.do("GET", "/api/orders", nil)); len(list) != 2 {
+		t.Errorf("%d orders, want 2", len(list))
 	}
 	if app.nudges != nudges {
 		t.Error("admin request woke the sync worker")

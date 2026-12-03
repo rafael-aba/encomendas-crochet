@@ -19,15 +19,16 @@ export interface Order {
   updatedAt: string
   syncState: 'pending' | 'synced' | 'error'
   syncError: string
+  owner?: string // the owner's email; only in the admin's view
 }
 
-export type OrderInput = Omit<Order, 'id' | 'createdAt' | 'updatedAt' | 'syncState' | 'syncError'>
+export type OrderInput = Omit<Order, 'id' | 'createdAt' | 'updatedAt' | 'syncState' | 'syncError' | 'owner'>
 
 export type ListView = 'active' | 'done'
 
 /** GET /api/me. calendar is "reconnect" when Google access stopped working. */
 export interface Me {
-  role: 'user' | 'admin' // admin: signed in with ADMIN_USER/ADMIN_PASSWORD, read-only
-  email: string // the connected Google account; empty for the admin
+  role: 'user' | 'admin' // admin: signed in with ADMIN_USER/ADMIN_PASSWORD; reads every user's orders
+  email: string // the user's Google account; empty for the admin
   calendar: 'ok' | 'reconnect'
 }

@@ -5,7 +5,54 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/rafael-aba/encomendas-crochet/backend/internal/store"
 )
+
+func TestUsersOnlySeeTheirOwnOrders(t *testing.T) {
+	app := newTestApp(t)
+	o := app.create(validOrder())
+	if o.Owner != "" {
+		t.Errorf("owner shown to a user: %q", o.Owner)
+	}
+
+	app.signInAs("sub-2", "outra@example.com")
+	if list := decode[[]orderJSON](t, app.do("GET", "/api/orders", nil)); len(list) != 0 {
+		t.Errorf("other user sees %d orders", len(list))
+	}
+	nudges := app.nudges
+	for _, w := range []struct {
+		method, path string
+		body         any
+	}{
+		{"GET", path(o), nil},
+		{"PUT", path(o), validPut()},
+		{"PATCH", path(o) + "/status", map[string]any{"status": "ready"}},
+		{"POST", path(o) + "/sync", map[string]any{}},
+		{"DELETE", path(o), nil},
+	} {
+		rec := app.do(w.method, w.path, w.body)
+		expectStatus(t, rec, http.StatusNotFound)
+		if got := decode[errorBody](t, rec).Error; got != "Encomenda não encontrada." {
+			t.Errorf("%s %s: %q", w.method, w.path, got)
+		}
+	}
+	if app.nudges != nudges {
+		t.Error("another user's request woke the sync worker")
+	}
+
+	// Their own order is theirs alone.
+	theirs := app.create(validOrder())
+	if list := decode[[]orderJSON](t, app.do("GET", "/api/orders", nil)); len(list) != 1 || list[0].ID != theirs.ID {
+		t.Errorf("other user's list = %+v", list)
+	}
+
+	// The first user's order is unchanged.
+	app.signInAs("sub-1", "user@example.com")
+	if got := decode[orderJSON](t, app.do("GET", path(o), nil)); got.Status != "waiting" || got.UpdatedAt != o.UpdatedAt {
+		t.Errorf("order changed by another user: %+v", got)
+	}
+}
 
 func TestAPIRequiresSession(t *testing.T) {
 	app := newTestApp(t)
@@ -33,16 +80,16 @@ func TestMe(t *testing.T) {
 	q := app.st
 	ctx := context.Background()
 
-	if got := decode[meJSON](t, app.do("GET", "/api/me", nil)); got.Calendar != "reconnect" {
+	if got := decode[meJSON](t, app.do("GET", "/api/me", nil)); got != (meJSON{"user", "user@example.com", "reconnect"}) {
 		t.Errorf("nothing connected: %+v", got)
 	}
 
-	q.SaveGoogleAccount(ctx, "user@example.com", []byte("x"), time.Now())
+	q.SaveUserToken(ctx, app.uid, []byte("x"), time.Now())
 	if got := decode[meJSON](t, app.do("GET", "/api/me", nil)); got != (meJSON{"user", "user@example.com", "ok"}) {
 		t.Errorf("connected: %+v", got)
 	}
 
-	q.SetNeedsReconnect(ctx)
+	q.SetNeedsReconnect(ctx, app.uid)
 	if got := decode[meJSON](t, app.do("GET", "/api/me", nil)); got.Calendar != "reconnect" {
 		t.Errorf("revoked: %+v", got)
 	}
@@ -74,7 +121,7 @@ func TestRetrySync(t *testing.T) {
 	before := app.nudges
 
 	expectStatus(t, app.do("POST", path(o)+"/sync", map[string]any{}), http.StatusAccepted)
-	if got, _ := app.st.GetOrder(ctx, id); got.NextSyncAt != nil {
+	if got, _ := app.st.GetOrder(ctx, store.OwnedBy(app.uid), id); got.NextSyncAt != nil {
 		t.Errorf("nextSyncAt = %v, want cleared", got.NextSyncAt)
 	}
 	if app.nudges != before+1 {
