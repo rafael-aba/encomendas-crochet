@@ -3,7 +3,7 @@ services:
     image: ghcr.io/rafael-aba/encomendas-crochet:latest
     pull_policy: always
     ports:
-      - "8086:8080"
+      - "8086:8086"
     environment:
       MONGODB_HOST: "<the NAS's LAN IP>"
       MONGODB_PORT: "27017"
