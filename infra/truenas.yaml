@@ -3,7 +3,9 @@ services:
     image: ghcr.io/rafael-aba/encomendas-crochet:latest
     pull_policy: always
     ports:
-      - "8086:8086"
+      # NAS port 8086 -> the app's port 8080 inside the container (the
+      # image sets LISTEN_ADDR=:8080). Only change the left side.
+      - "8086:8080"
     environment:
       MONGODB_HOST: "<the NAS's LAN IP>"
       MONGODB_PORT: "27017"
