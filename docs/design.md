@@ -18,7 +18,7 @@ setting it up is in [setup.md](setup.md).
 | **Data** | An existing MongoDB server, database `encomendas` |
 | **Hosting** | One container listening on a port (8086 on the NAS). HTTPS and network access are set up outside the project, but Google sign-in needs HTTPS |
 | **Images** | Built by GitHub Actions and published to `ghcr.io` (public). TrueNAS installs them with [infra/truenas.yaml](../infra/truenas.yaml) |
-| **Configuration** | Everything specific to an installation comes from environment variables. The repository is public and stays generic: no addresses, domains, accounts or personal details |
+| **Configuration** | Everything specific to an installation comes from environment variables, all set in the TrueNAS app's YAML in production. The repository is public and stays generic: no addresses, domains, accounts or personal details |
 
 ## Stack
 
@@ -136,8 +136,9 @@ The app creates its own calendar, **"Encomendas de crochê"** (time zone
 - **Cross-site requests:** every write must be sent as JSON, which a form on
   another site can't do. Together with `SameSite`, that blocks them.
 - **Secrets** (Google client secret, `TOKEN_KEY`, MongoDB and admin passwords)
-  live only in environment files that are ignored by git and kept out of the
-  image.
+  live in the TrueNAS app's YAML in production, and in `backend/.env` for local
+  runs. Neither file is committed: filled-in YAML copies are named
+  `*.private.yaml`, which git ignores. Neither is ever part of the image.
 
 ## HTTP API
 
@@ -205,8 +206,8 @@ anything required is missing or invalid.
   then pushes `ghcr.io/rafael-aba/encomendas-crochet` with the tags `:latest`,
   `:<UTC date-time>` and `:sha-<commit>`.
 - **NAS:** a TrueNAS Custom App from [infra/truenas.yaml](../infra/truenas.yaml)
-  pulls `:latest`, publishes port 8086, and reads its settings from `app.env` on
-  the app's dataset (template: [infra/app.env.example](../infra/app.env.example)).
+  pulls `:latest`, publishes port 8086, and sets every setting in its
+  `environment:` block. The repository's copy has placeholders only.
   If MongoDB isn't reachable at start, the app exits and the restart policy
   retries.
 - **Backups:** all data lives in MongoDB, so its backups cover the app.
@@ -233,8 +234,7 @@ encomendas-crochet/
   infra/
     Dockerfile           (+ Dockerfile.dockerignore) built from the repo root
     compose.local.yaml   the image plus a MongoDB, for local checks
-    truenas.yaml         the TrueNAS Custom App
-    app.env.example      template for the app's settings on the NAS
+    truenas.yaml         the TrueNAS Custom App, all settings included (placeholders)
   docs/                design.md, setup.md
 ```
 

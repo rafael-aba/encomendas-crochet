@@ -76,7 +76,7 @@ func Load() (Config, error) {
 	}
 	if len(missing) > 0 {
 		sort.Strings(missing) // map order is random; keep the message stable
-		return c, fmt.Errorf("missing environment variables %v (see backend/.env.example or infra/app.env.example)", missing)
+		return c, fmt.Errorf("missing environment variables %v (see backend/.env.example or infra/truenas.yaml)", missing)
 	}
 
 	u, err := url.Parse(c.BaseURL)

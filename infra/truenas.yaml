@@ -1,24 +1,20 @@
-# The TrueNAS Custom App: Apps -> Discover Apps -> ⋮ -> Install via YAML,
-# app name "encomendas".
-#
-# Paste as is. The app listens on port 8086 of the NAS (plain HTTP); HTTPS
-# and who can reach it are handled outside the app.
-# Data lives in your MongoDB, so the dataset only holds app.env, whose
-# secrets stay out of this YAML because TrueNAS shows app YAML in its UI.
-#
-# Updating: Apps -> encomendas -> Edit -> Save pulls the newest image
-# (pull_policy: always). To pin a version, replace :latest with a date tag
-# from https://github.com/rafael-aba/encomendas-crochet/pkgs/container/encomendas-crochet
-
 services:
   app:
     image: ghcr.io/rafael-aba/encomendas-crochet:latest
     pull_policy: always
     ports:
       - "8086:8080"
-    env_file:
-      # Settings (template: infra/app.env.example): MONGODB_*, BASE_URL,
-      # GOOGLE_*, ALLOWED_EMAIL, TOKEN_KEY, and optionally ADMIN_USER/ADMIN_PASSWORD.
-      - /mnt/pool/dataset-apps/dataset-crochet/app.env
-    stop_grace_period: 15s   # time for the graceful shutdown
+    environment:
+      MONGODB_HOST: "<the NAS's LAN IP>"
+      MONGODB_PORT: "27017"
+      MONGODB_USER: "encomendas"
+      MONGODB_PASSWORD: "<the MongoDB user's password>"
+      BASE_URL: "https://<address>"
+      GOOGLE_CLIENT_ID: "<client id>.apps.googleusercontent.com"
+      GOOGLE_CLIENT_SECRET: "<client secret>"
+      ALLOWED_EMAIL: "<gmail address>"
+      TOKEN_KEY: "<32 random bytes, base64>"
+      ADMIN_USER: "<admin username>"
+      ADMIN_PASSWORD: "<admin password>"
+    stop_grace_period: 15s
     restart: unless-stopped

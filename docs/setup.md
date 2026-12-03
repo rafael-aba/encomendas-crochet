@@ -3,8 +3,9 @@
 Everything that needs your accounts, MongoDB or the NAS. How the app works is
 in [design.md](design.md).
 
-- **Data** lives in your MongoDB, database `encomendas`. The address and port
-  are set in `app.env`.
+- **Data** lives in your MongoDB, database `encomendas`.
+- **Every setting** goes in the TrueNAS app's YAML. There's no settings file on
+  the NAS.
 - **The image** comes from `ghcr.io/rafael-aba/encomendas-crochet`, built by
   GitHub Actions.
 - **The app** listens on **port 8086** of the NAS. HTTPS and who can reach it
@@ -64,30 +65,34 @@ collections the first time it starts.
 Already have the project and client? Just make sure the redirect URIs are
 there.
 
-## 4. `app.env` on the NAS
+## 4. Fill in the TrueNAS YAML
 
-The file is `/mnt/pool/dataset-apps/dataset-crochet/app.env`. Copy it from
-[infra/app.env.example](../infra/app.env.example) and fill in:
+Copy [infra/truenas.yaml](../infra/truenas.yaml) to
+`infra/truenas.private.yaml`. Git ignores that name, so your real values are
+never committed. Then replace each `<…>` placeholder in the copy:
 
 - **`MONGODB_HOST`** (your NAS's LAN IP) and **`MONGODB_PORT`** (27017 unless
   you changed it).
-- **`MONGODB_USER=encomendas`** and **`MONGODB_PASSWORD`**, the user from
-  step 2. The password is used as typed; no escaping needed.
+- **`MONGODB_USER: "encomendas"`** and **`MONGODB_PASSWORD`**, the user from
+  step 2.
 - **`BASE_URL`:** the HTTPS address the app is opened at.
 - **`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`:** from step 3.
 - **`ALLOWED_EMAIL`:** the Gmail address of the person who uses the app.
 - **`TOKEN_KEY`:** from `make key`.
 - **Optional, `ADMIN_USER` and `ADMIN_PASSWORD`:** see
-  [Admin sign-in](#admin-sign-in-optional).
+  [Admin sign-in](#admin-sign-in-optional). Remove both lines to turn it off.
 
-The dataset uses NFSv4 ACLs. If `chmod` fails with "Operation not permitted",
-set the dataset's **ACL Mode** to **Passthrough** (Datasets → Edit →
-Advanced Options).
+When writing values:
+- Keep the quotes around them.
+- Write any `$` as `$$`, because Compose reads a single `$` as the start of a
+  variable.
+- TrueNAS shows the app's YAML, passwords included, to anyone with admin
+  access to TrueNAS.
 
 ## 5. Install on TrueNAS
 
 1. **Apps → Discover Apps → ⋮ → Install via YAML.** Name it `encomendas`,
-   paste [infra/truenas.yaml](../infra/truenas.yaml) as it is, and save.
+   paste your filled-in `infra/truenas.private.yaml`, and save.
 2. Check the app's log (**Apps → encomendas → Logs**). On the first start you
    should see `database set up … created=[orders google_account sessions]`,
    then `database ready` and `listening`.
@@ -108,9 +113,9 @@ Changes go in the app: edits made directly in Google Calendar get overwritten.
 A read-only way in for you, with no Google account: you see every order and
 its details, but can't change anything.
 
-1. In `app.env`, set `ADMIN_USER` and `ADMIN_PASSWORD` (12+ characters), then
-   restart the app. Leave both empty to keep it off. Keeping them in `app.env`
-   rather than the YAML keeps the password out of the TrueNAS UI.
+1. In the app's YAML, fill in `ADMIN_USER` and `ADMIN_PASSWORD` (12+
+   characters) and save the app. Remove both lines, or leave both empty, to
+   keep it off.
 2. Open `https://YOUR-ADDRESS/#/admin`. Nothing links there, so bookmark it.
    Use the HTTPS address: over the plain `:8086` port, the password would
    cross your network unencrypted.
@@ -118,8 +123,8 @@ its details, but can't change anything.
 
 **If it locks:** after 5 wrong passwords from one address, or 20 overall,
 within 15 minutes, sign-in pauses with "Muitas tentativas". Wait 15 minutes, or
-restart the app to clear it. To change the password, edit `app.env` and
-restart.
+restart the app to clear it. To change the password, edit it in the app's
+YAML (**Apps → encomendas → Edit**) and save.
 
 ## Updating later
 
@@ -135,15 +140,13 @@ The earlier version (SQLite, with its own HTTPS container) keeps running until
 step 4 below. Orders aren't copied over: the user re-enters them.
 
 1. Do steps 1 and 2 above (image and MongoDB user).
-2. **Update `app.env`:**
-   - add the `MONGODB_*` settings
+2. **Prepare the new YAML,** as in step 4:
+   - copy the Google settings, `ALLOWED_EMAIL` and `TOKEN_KEY` over from your
+     current `app.env`
    - set `BASE_URL` to the HTTPS address in front of port 8086
-   - remove `DB_PATH` if it's there
-   - keep the Google settings, `ALLOWED_EMAIL` and `TOKEN_KEY`
 3. **Google client:** add the new redirect URI.
-4. **TrueNAS: Apps → encomendas → Edit.** Replace the whole YAML with
-   [infra/truenas.yaml](../infra/truenas.yaml) and save, then point your HTTPS
-   setup at port 8086.
+4. **TrueNAS: Apps → encomendas → Edit.** Replace the whole YAML with your
+   filled-in copy and save, then point your HTTPS setup at port 8086.
 5. **The user:**
    1. In Google Calendar → **Settings → Encomendas de crochê → Remove
       calendar**, delete the old calendar. Otherwise a second one with the
@@ -153,9 +156,9 @@ step 4 below. Orders aren't copied over: the user re-enters them.
    3. Reinstall the app shortcut from the new address, and remove the old one.
    4. Re-enter the orders.
 6. **Clean up once everything works:**
-   - delete everything in `/mnt/pool/dataset-apps/dataset-crochet/` except
-     `app.env`
-   - remove the dataset's snapshot task
+   - delete the app's old dataset (`dataset-crochet`), including its
+     `app.env`: nothing on the NAS is needed now
+   - remove that dataset's snapshot task
    - remove whatever you set up for the old HTTPS container
 
    Make sure **your MongoDB is backed up**: it now holds all the data.
@@ -167,12 +170,13 @@ step 4 below. Orders aren't copied over: the user re-enters them.
 | The container keeps restarting with `reach MongoDB` in the log | MongoDB isn't reachable at `MONGODB_HOST:MONGODB_PORT` from the app container, or those values are wrong. The app keeps retrying |
 | `Authentication failed` in the log | `MONGODB_USER` / `MONGODB_PASSWORD` is wrong, or the user was created in a database other than `encomendas` (set `MONGODB_AUTH_SOURCE`) |
 | `not authorized … to execute command` (`create`, `collMod`, `createIndexes`) | The MongoDB user lacks `dbAdmin` on `encomendas` |
-| `missing environment variables` | `app.env` is incomplete |
+| `missing environment variables` | A setting in the YAML's `environment:` is missing or still empty |
+| `Authentication failed` right after setting a password that contains `$` | Write each `$` as `$$` in the YAML |
 | TrueNAS can't pull the image (`denied` / `unauthorized`) | The package is still private: step 1.2 |
 | "Esta conta do Google não tem acesso" | `ALLOWED_EMAIL` must be exactly the user's address |
 | Google says `redirect_uri_mismatch` | The Google client's redirect URI must equal `BASE_URL` + `/auth/callback` |
 | Sign-in loops back to the login screen | The plain `http://…:8086` address was opened. Login only works through the HTTPS `BASE_URL` |
-| Admin page says "O acesso de administrador está desativado." | `ADMIN_USER` / `ADMIN_PASSWORD` aren't set in `app.env`, or the app wasn't restarted |
-| Container exits with `ADMIN_PASSWORD must be at least 12 characters` | Use a longer password, or set both admin settings empty |
+| Admin page says "O acesso de administrador está desativado." | `ADMIN_USER` / `ADMIN_PASSWORD` are missing or empty in the YAML |
+| Container exits with `ADMIN_PASSWORD must be at least 12 characters` | Use a longer password, or remove both admin lines |
 | Orange "Reconectar" banner | Google access was revoked or expired. The user taps **Reconectar** |
 | "não sincronizado" on an order | Open the order to see Google's error; **Tentar sincronizar agora** retries. The app also retries by itself |

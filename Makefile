@@ -24,7 +24,7 @@ run: ## Run the server on http://localhost:8080 with backend/.env (needs `make m
 	@test -f backend/.env || { echo "No backend/.env yet: cp backend/.env.example backend/.env and fill it in"; exit 1; }
 	cd backend && set -a && . ./.env && set +a && go run ./cmd/server
 
-key: ## Print a new random TOKEN_KEY for .env / app.env
+key: ## Print a new random TOKEN_KEY for backend/.env or the TrueNAS YAML
 	@head -c 32 /dev/urandom | base64
 
 mongo-up: ## Start a local MongoDB for `make run` on 127.0.0.1:27017 (data kept in a Docker volume)

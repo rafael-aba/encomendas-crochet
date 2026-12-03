@@ -1,8 +1,10 @@
 # Secrets: real values live only on your machines, never in git.
-# (backend/.env.example and infra/app.env.example are templates without secrets
-# and ARE tracked: "*.env" doesn't match "*.env.example".)
+# (backend/.env.example is a template without secrets and IS tracked: "*.env"
+# doesn't match "*.env.example".)
 *.env
 .env
+# Filled-in copies of infra/truenas.yaml, with real settings and passwords.
+*.private.yaml
 
 # Local data
 *.db
