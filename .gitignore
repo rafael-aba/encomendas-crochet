@@ -1,0 +1,35 @@
+# Secrets: real values live only on your machines, never in git.
+# (backend/.env.example and infra/app.env.example are templates without secrets
+# and ARE tracked: "*.env" doesn't match "*.env.example".)
+*.env
+.env
+
+# Local data
+*.db
+*.db-wal
+*.db-shm
+
+# Build output
+bin/
+encomendas.tar.gz
+node_modules/
+# backend/web/dist is rebuilt by `make web`; .keep stays so `go build` works
+# on a fresh clone (backend/web/embed.go needs at least one file there).
+backend/web/dist/*
+!backend/web/dist/.keep
+
+# Go test and profiling leftovers
+*.test
+*.out
+coverage.*
+
+# Logs
+*.log
+npm-debug.log*
+
+# Editor / OS / local tool settings
+.DS_Store
+.idea/
+.vscode/
+*.swp
+.claude/settings.local.json

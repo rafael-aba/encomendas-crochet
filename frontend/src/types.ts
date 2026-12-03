@@ -1,0 +1,33 @@
+// Mirrors orderJSON and orderInput in internal/api/orders.go.
+
+export type Status = 'waiting' | 'in_progress' | 'ready' | 'delivered' | 'cancelled'
+
+export interface Order {
+  id: string // 24 hex characters (a MongoDB ObjectId)
+  clientName: string
+  clientContact: string
+  piece: string
+  colors: string
+  priceCents: number
+  depositCents: number
+  depositPaid: boolean
+  status: Status
+  startDate: string | null // 'YYYY-MM-DD', null until known
+  dueDate: string // 'YYYY-MM-DD'
+  notes: string
+  createdAt: string
+  updatedAt: string
+  syncState: 'pending' | 'synced' | 'error'
+  syncError: string
+}
+
+export type OrderInput = Omit<Order, 'id' | 'createdAt' | 'updatedAt' | 'syncState' | 'syncError'>
+
+export type ListView = 'active' | 'done'
+
+/** GET /api/me. calendar is "reconnect" when Google access stopped working. */
+export interface Me {
+  role: 'user' | 'admin' // admin: signed in with ADMIN_USER/ADMIN_PASSWORD, read-only
+  email: string // the connected Google account; empty for the admin
+  calendar: 'ok' | 'reconnect'
+}

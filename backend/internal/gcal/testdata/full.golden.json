@@ -1,0 +1,20 @@
+{
+  "colorId": "7",
+  "description": "Cliente: Maria Silva · (11) 98765-4321\nPeça: Amigurumi urso, 25 cm\nCores/fio: bege e marrom\nValor: R$ 1.200,00 · Sinal: R$ 600,00 (pago)\nStatus: Em produção\nInício: 02/12/2026 · Entrega: 15/12/2026\nObs.: entregar com laço azul\n\nAbrir no app: http://localhost:8080/#/encomendas/6750a1c2e4b0f1a2b3c4d5e6",
+  "end": {
+    "date": "2026-12-16"
+  },
+  "extendedProperties": {
+    "private": {
+      "orderId": "6750a1c2e4b0f1a2b3c4d5e6"
+    }
+  },
+  "reminders": {
+    "useDefault": false
+  },
+  "start": {
+    "date": "2026-12-02"
+  },
+  "summary": "🧶 Maria Silva — Amigurumi urso, 25 cm",
+  "transparency": "transparent"
+}

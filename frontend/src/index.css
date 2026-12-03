@@ -1,0 +1,18 @@
+@import "tailwindcss";
+
+/* The accent colour: rose, to match the theme-color and the yarn-ball icon. */
+@theme {
+  --color-brand: var(--color-rose-700);
+  --color-brand-dark: var(--color-rose-800);
+  --color-brand-soft: var(--color-rose-50);
+}
+
+html {
+  /* Phone-sized text that Android won't zoom into when a field gets focus. */
+  font-size: 16px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  @apply bg-stone-100 text-stone-900 antialiased;
+}

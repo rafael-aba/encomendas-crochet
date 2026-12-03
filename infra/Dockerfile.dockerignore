@@ -1,0 +1,21 @@
+# What the image build leaves out of the context (the repository root).
+# Docker uses this file because it sits next to infra/Dockerfile.
+
+# Secrets and local data, wherever they are
+**/.env
+**/*.env
+**/*.db
+**/*.db-*
+
+# Build output and dependencies (rebuilt inside the image)
+backend/bin/
+backend/web/dist/
+frontend/node_modules/
+
+# Not needed to build the image
+.git/
+.github/
+docs/
+infra/
+**/.DS_Store
+.claude/

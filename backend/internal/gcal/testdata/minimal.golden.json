@@ -1,0 +1,20 @@
+{
+  "colorId": "5",
+  "description": "Cliente: Ana\nPeça: Touca\nStatus: Aguardando\nEntrega: 31/12/2026\n\nAbrir no app: http://localhost:8080/#/encomendas/6750a1c2e4b0f1a2b3c4d5e7",
+  "end": {
+    "date": "2027-01-01"
+  },
+  "extendedProperties": {
+    "private": {
+      "orderId": "6750a1c2e4b0f1a2b3c4d5e7"
+    }
+  },
+  "reminders": {
+    "useDefault": false
+  },
+  "start": {
+    "date": "2026-12-31"
+  },
+  "summary": "🧶 Ana — Touca",
+  "transparency": "transparent"
+}
