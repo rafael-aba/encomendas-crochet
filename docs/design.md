@@ -42,7 +42,7 @@ New dependencies need approval before they're added.
 | Nome (`clientName`) | Required |
 | Contato (`clientContact`) | Free text: phone, Instagram… |
 | Descrição (`piece`) | Required |
-| Receita (`recipeUrl`) | Optional link to the pattern; must start with `http://` or `https://`. The form shows an "Abrir" link next to it |
+| Receita (`recipe`) | Optional free text: a link to the pattern or a description. When it is an `http(s)://` link the form shows an "Abrir" link next to it. Stored under the Mongo key `recipeUrl` (its old name) |
 | Valor, Sinal (`priceCents`, `depositCents`) | Stored in centavos (R$ 120,00 is 12000). The form accepts `120`, `120,50`, `1.200,00` |
 | Sinal pago (`depositPaid`) | |
 | Data de início (`startDate`) | Optional, `YYYY-MM-DD` |
@@ -98,7 +98,7 @@ The app creates its own calendar, **"Encomendas de crochê"** (time zone
 | Title | `🧶 Cliente — Peça`, with `✅ ` in front once delivered |
 | Dates | All-day, from the start date (or the due date) to the due date inclusive |
 | Colour | By status: Aguardando yellow, Em produção blue, Pronto green, Entregue grey |
-| Description | Every field in pt-BR (client, piece, recipe link, money, status, dates, notes), plus "Abrir no app: `BASE_URL/#/encomendas/<id>`" |
+| Description | Every field in pt-BR (client, piece, recipe, money, status, dates, notes), plus "Abrir no app: `BASE_URL/#/encomendas/<id>`" |
 | Other | Doesn't mark the user as busy; no reminders. The order's id is stored privately on the event |
 
 **How the worker behaves:**

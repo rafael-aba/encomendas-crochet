@@ -17,7 +17,7 @@ type Order struct {
 	ClientName    string        `bson:"clientName"`
 	ClientContact string        `bson:"clientContact"`
 	Piece         string        `bson:"piece"`
-	RecipeURL     string        `bson:"recipeUrl"`
+	Recipe        string        `bson:"recipeUrl"`  // free text now; the key is from when it was a link, kept so stored orders keep it
 	PriceCents    int64         `bson:"priceCents"` // centavos: R$ 120,00 is 12000
 	DepositCents  int64         `bson:"depositCents"`
 	DepositPaid   bool          `bson:"depositPaid"`
@@ -50,7 +50,7 @@ type OrderFields struct {
 	ClientName    string
 	ClientContact string
 	Piece         string
-	RecipeURL     string
+	Recipe        string
 	PriceCents    int64
 	DepositCents  int64
 	DepositPaid   bool
@@ -65,7 +65,7 @@ func (f OrderFields) set() bson.D {
 		{Key: "clientName", Value: f.ClientName},
 		{Key: "clientContact", Value: f.ClientContact},
 		{Key: "piece", Value: f.Piece},
-		{Key: "recipeUrl", Value: f.RecipeURL},
+		{Key: "recipeUrl", Value: f.Recipe},
 		{Key: "priceCents", Value: f.PriceCents},
 		{Key: "depositCents", Value: f.DepositCents},
 		{Key: "depositPaid", Value: f.DepositPaid},
@@ -159,7 +159,7 @@ func (s *Store) CreateOrder(ctx context.Context, userID bson.ObjectID, f OrderFi
 		ClientName:    f.ClientName,
 		ClientContact: f.ClientContact,
 		Piece:         f.Piece,
-		RecipeURL:     f.RecipeURL,
+		Recipe:        f.Recipe,
 		PriceCents:    f.PriceCents,
 		DepositCents:  f.DepositCents,
 		DepositPaid:   f.DepositPaid,

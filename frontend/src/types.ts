@@ -7,7 +7,7 @@ export interface Order {
   clientName: string
   clientContact: string
   piece: string
-  recipeUrl: string // '' when there's no recipe link
+  recipe: string // free text (may be a link); '' when there's none
   priceCents: number
   depositCents: number
   depositPaid: boolean

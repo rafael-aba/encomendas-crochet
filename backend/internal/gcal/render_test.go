@@ -30,7 +30,7 @@ func fullOrder() store.Order {
 		ClientName:    "Maria Silva",
 		ClientContact: "(11) 98765-4321",
 		Piece:         "Amigurumi urso, 25 cm",
-		RecipeURL:     "https://example.com/receitas/urso",
+		Recipe:        "https://example.com/receitas/urso",
 		PriceCents:    120000,
 		DepositCents:  60000,
 		DepositPaid:   true,

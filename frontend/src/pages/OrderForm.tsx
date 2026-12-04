@@ -12,7 +12,7 @@ interface FormState {
   clientName: string
   clientContact: string
   piece: string
-  recipeUrl: string
+  recipe: string
   price: string
   deposit: string
   depositPaid: boolean
@@ -26,7 +26,7 @@ const emptyForm: FormState = {
   clientName: '',
   clientContact: '',
   piece: '',
-  recipeUrl: '',
+  recipe: '',
   price: '',
   deposit: '',
   depositPaid: false,
@@ -41,7 +41,7 @@ function fromOrder(o: Order): FormState {
     clientName: o.clientName,
     clientContact: o.clientContact,
     piece: o.piece,
-    recipeUrl: o.recipeUrl,
+    recipe: o.recipe,
     price: o.priceCents ? formatMoneyInput(o.priceCents) : '',
     deposit: o.depositCents ? formatMoneyInput(o.depositCents) : '',
     depositPaid: o.depositPaid,
@@ -55,11 +55,11 @@ function fromOrder(o: Order): FormState {
 // Error keys are the API's field names; inputs use the same names as ids,
 // so the first invalid one can be focused. In screen order:
 const fieldOrder = [
-  'clientName', 'clientContact', 'piece', 'recipeUrl', 'priceCents', 'depositCents',
+  'clientName', 'clientContact', 'piece', 'recipe', 'priceCents', 'depositCents',
   'startDate', 'dueDate', 'status', 'notes',
 ]
 
-/** Same rule as the server: only http(s) links are shown as links. */
+/** Only an http(s) link gets an "Abrir" link; any other recipe text is just shown. */
 function isWebURL(value: string): boolean {
   try {
     const u = new URL(value.trim())
@@ -133,7 +133,7 @@ export function OrderForm({ id, readOnly = false }: { id?: string; readOnly?: bo
       clientName: form.clientName,
       clientContact: form.clientContact,
       piece: form.piece,
-      recipeUrl: form.recipeUrl.trim(),
+      recipe: form.recipe.trim(),
       priceCents,
       depositCents,
       depositPaid: form.depositPaid,
@@ -278,18 +278,17 @@ export function OrderForm({ id, readOnly = false }: { id?: string; readOnly?: bo
                 value={form.piece} onChange={(e) => set('piece')(e.target.value)} />
             </Field>
             <Field
-              id="recipeUrl"
+              id="recipe"
               label="Receita"
-              error={err('recipeUrl')}
-              action={isWebURL(form.recipeUrl) && (
-                <a href={form.recipeUrl.trim()} target="_blank" rel="noopener noreferrer" className="text-sm font-medium text-brand">
+              error={err('recipe')}
+              action={isWebURL(form.recipe) && (
+                <a href={form.recipe.trim()} target="_blank" rel="noopener noreferrer" className="text-sm font-medium text-brand">
                   Abrir ↗
                 </a>
               )}
             >
-              <input {...textProps('recipeUrl')} type="url" inputMode="url" autoComplete="off" autoCapitalize="none"
-                spellCheck={false} placeholder="https://…"
-                value={form.recipeUrl} onChange={(e) => set('recipeUrl')(e.target.value)} />
+              <input {...textProps('recipe')} autoComplete="off" placeholder="Link ou descrição da receita"
+                value={form.recipe} onChange={(e) => set('recipe')(e.target.value)} />
             </Field>
           </Section>
 
