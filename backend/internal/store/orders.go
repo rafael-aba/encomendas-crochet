@@ -17,7 +17,7 @@ type Order struct {
 	ClientName    string        `bson:"clientName"`
 	ClientContact string        `bson:"clientContact"`
 	Piece         string        `bson:"piece"`
-	Colors        string        `bson:"colors"`
+	RecipeURL     string        `bson:"recipeUrl"`
 	PriceCents    int64         `bson:"priceCents"` // centavos: R$ 120,00 is 12000
 	DepositCents  int64         `bson:"depositCents"`
 	DepositPaid   bool          `bson:"depositPaid"`
@@ -50,7 +50,7 @@ type OrderFields struct {
 	ClientName    string
 	ClientContact string
 	Piece         string
-	Colors        string
+	RecipeURL     string
 	PriceCents    int64
 	DepositCents  int64
 	DepositPaid   bool
@@ -65,7 +65,7 @@ func (f OrderFields) set() bson.D {
 		{Key: "clientName", Value: f.ClientName},
 		{Key: "clientContact", Value: f.ClientContact},
 		{Key: "piece", Value: f.Piece},
-		{Key: "colors", Value: f.Colors},
+		{Key: "recipeUrl", Value: f.RecipeURL},
 		{Key: "priceCents", Value: f.PriceCents},
 		{Key: "depositCents", Value: f.DepositCents},
 		{Key: "depositPaid", Value: f.DepositPaid},
@@ -159,7 +159,7 @@ func (s *Store) CreateOrder(ctx context.Context, userID bson.ObjectID, f OrderFi
 		ClientName:    f.ClientName,
 		ClientContact: f.ClientContact,
 		Piece:         f.Piece,
-		Colors:        f.Colors,
+		RecipeURL:     f.RecipeURL,
 		PriceCents:    f.PriceCents,
 		DepositCents:  f.DepositCents,
 		DepositPaid:   f.DepositPaid,

@@ -10,20 +10,6 @@ export const statusLabel: Record<Status, string> = {
 
 export const allStatuses: Status[] = ['waiting', 'in_progress', 'ready', 'delivered', 'cancelled']
 
-/** Where a tap on the status chip moves the order; null means it stays. */
-export function nextStatus(status: Status): Status | null {
-  switch (status) {
-    case 'waiting':
-      return 'in_progress'
-    case 'in_progress':
-      return 'ready'
-    case 'ready':
-      return 'delivered'
-    default:
-      return null
-  }
-}
-
 /** Orders that still need work, and can therefore be late. */
 export function isOpen(status: Status): boolean {
   return status === 'waiting' || status === 'in_progress' || status === 'ready'

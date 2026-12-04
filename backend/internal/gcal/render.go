@@ -68,8 +68,8 @@ func describe(o store.Order, baseURL string) string {
 	}
 	add(client)
 	add("Peça: " + o.Piece)
-	if o.Colors != "" {
-		add("Cores/fio: " + o.Colors)
+	if o.RecipeURL != "" {
+		add("Receita: " + o.RecipeURL)
 	}
 
 	var money []string

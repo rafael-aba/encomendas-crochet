@@ -1,6 +1,6 @@
 {
   "colorId": "8",
-  "description": "Cliente: Maria Silva · (11) 98765-4321\nPeça: Amigurumi urso, 25 cm\nCores/fio: bege e marrom\nValor: R$ 1.200,00 · Sinal: R$ 600,00 (pago)\nStatus: Entregue\nInício: 02/12/2026 · Entrega: 15/12/2026\nObs.: entregar com laço azul\n\nAbrir no app: http://localhost:8080/#/encomendas/6750a1c2e4b0f1a2b3c4d5e6",
+  "description": "Cliente: Maria Silva · (11) 98765-4321\nPeça: Amigurumi urso, 25 cm\nReceita: https://example.com/receitas/urso\nValor: R$ 1.200,00 · Sinal: R$ 600,00 (pago)\nStatus: Entregue\nInício: 02/12/2026 · Entrega: 15/12/2026\nObs.: entregar com laço azul\n\nAbrir no app: http://localhost:8080/#/encomendas/6750a1c2e4b0f1a2b3c4d5e6",
   "end": {
     "date": "2026-12-16"
   },

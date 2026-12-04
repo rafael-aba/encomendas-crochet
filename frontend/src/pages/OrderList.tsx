@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
-import type { ListView, Me, Order } from '../types'
-import { isOpen, nextStatus, statusLabel } from '../status'
+import type { ListView, Me, Order, Status } from '../types'
+import { isOpen, statusLabel } from '../status'
 import { navigate, replace } from '../router'
 import { OrderCard } from '../components/OrderCard'
 import { Toast } from '../components/Toast'
@@ -53,13 +53,12 @@ export function OrderList({ view, me, onLogout }: Props) {
     return () => clearTimeout(timer)
   }, [undo])
 
-  async function advance(order: Order) {
-    const next = nextStatus(order.status)
-    if (!next) return
+  async function changeStatus(order: Order, next: Status) {
+    if (next === order.status) return
     setBusyId(order.id)
     try {
       const updated = await api.setStatus(order.id, next)
-      // A delivered order leaves the "Em andamento" tab straight away.
+      // An order moving between open and done leaves the current tab straight away.
       setOrders((list) =>
         (list ?? [])
           .map((o) => (o.id === updated.id ? updated : o))
@@ -150,7 +149,7 @@ export function OrderList({ view, me, onLogout }: Props) {
                 order={order}
                 busy={busyId === order.id}
                 onOpen={() => navigate(`#/encomendas/${order.id}`)}
-                onAdvance={readOnly ? undefined : () => advance(order)}
+                onStatusChange={readOnly ? undefined : (s) => changeStatus(order, s)}
               />
             ))}
           </ul>

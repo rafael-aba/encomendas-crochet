@@ -1,4 +1,4 @@
-import type { Order } from '../types'
+import type { Order, Status } from '../types'
 import { daysFromToday, describeDue, formatMoney, formatShortDate } from '../format'
 import { isOpen } from '../status'
 import { StatusChip } from './StatusChip'
@@ -6,12 +6,12 @@ import { StatusChip } from './StatusChip'
 interface Props {
   order: Order
   onOpen: () => void
-  /** Moves the status one step; absent when read-only. */
-  onAdvance?: () => void
+  /** Sets a new status; absent when read-only. */
+  onStatusChange?: (status: Status) => void
   busy: boolean
 }
 
-export function OrderCard({ order, onOpen, onAdvance, busy }: Props) {
+export function OrderCard({ order, onOpen, onStatusChange, busy }: Props) {
   const open = isOpen(order.status)
   const days = daysFromToday(order.dueDate)
   const late = open && days < 0
@@ -26,7 +26,7 @@ export function OrderCard({ order, onOpen, onAdvance, busy }: Props) {
 
   // The whole card opens the order. The name is a real button so the card
   // can be reached with the keyboard; its click bubbles up to the card. The
-  // status chip stops its click from bubbling, so tapping it only advances.
+  // status dropdown stops its click from bubbling, so tapping it only opens the picker.
   return (
     <li onClick={onOpen} className="cursor-pointer rounded-2xl bg-white p-4 shadow-sm ring-1 ring-stone-200 active:bg-stone-50">
       <div className="flex items-start gap-2">
@@ -36,7 +36,7 @@ export function OrderCard({ order, onOpen, onAdvance, busy }: Props) {
           </button>
           <p className="truncate text-stone-600">{order.piece}</p>
         </div>
-        <StatusChip status={order.status} onAdvance={onAdvance} disabled={busy} />
+        <StatusChip status={order.status} onChange={onStatusChange} disabled={busy} />
       </div>
 
       <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">

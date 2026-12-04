@@ -12,7 +12,7 @@ interface FormState {
   clientName: string
   clientContact: string
   piece: string
-  colors: string
+  recipeUrl: string
   price: string
   deposit: string
   depositPaid: boolean
@@ -26,7 +26,7 @@ const emptyForm: FormState = {
   clientName: '',
   clientContact: '',
   piece: '',
-  colors: '',
+  recipeUrl: '',
   price: '',
   deposit: '',
   depositPaid: false,
@@ -41,7 +41,7 @@ function fromOrder(o: Order): FormState {
     clientName: o.clientName,
     clientContact: o.clientContact,
     piece: o.piece,
-    colors: o.colors,
+    recipeUrl: o.recipeUrl,
     price: o.priceCents ? formatMoneyInput(o.priceCents) : '',
     deposit: o.depositCents ? formatMoneyInput(o.depositCents) : '',
     depositPaid: o.depositPaid,
@@ -55,9 +55,19 @@ function fromOrder(o: Order): FormState {
 // Error keys are the API's field names; inputs use the same names as ids,
 // so the first invalid one can be focused. In screen order:
 const fieldOrder = [
-  'clientName', 'clientContact', 'piece', 'colors', 'priceCents', 'depositCents',
+  'clientName', 'clientContact', 'piece', 'recipeUrl', 'priceCents', 'depositCents',
   'startDate', 'dueDate', 'status', 'notes',
 ]
+
+/** Same rule as the server: only http(s) links are shown as links. */
+function isWebURL(value: string): boolean {
+  try {
+    const u = new URL(value.trim())
+    return (u.protocol === 'http:' || u.protocol === 'https:') && u.host !== ''
+  } catch {
+    return false
+  }
+}
 
 function focusFirstError(errors: Record<string, string>) {
   const first = fieldOrder.find((f) => errors[f])
@@ -123,7 +133,7 @@ export function OrderForm({ id, readOnly = false }: { id?: string; readOnly?: bo
       clientName: form.clientName,
       clientContact: form.clientContact,
       piece: form.piece,
-      colors: form.colors,
+      recipeUrl: form.recipeUrl.trim(),
       priceCents,
       depositCents,
       depositPaid: form.depositPaid,
@@ -267,9 +277,19 @@ export function OrderForm({ id, readOnly = false }: { id?: string; readOnly?: bo
               <input {...textProps('piece')} required autoComplete="off" placeholder="Ex.: amigurumi urso, 25 cm"
                 value={form.piece} onChange={(e) => set('piece')(e.target.value)} />
             </Field>
-            <Field id="colors" label="Cores / fio" error={err('colors')}>
-              <input {...textProps('colors')} autoComplete="off"
-                value={form.colors} onChange={(e) => set('colors')(e.target.value)} />
+            <Field
+              id="recipeUrl"
+              label="Receita"
+              error={err('recipeUrl')}
+              action={isWebURL(form.recipeUrl) && (
+                <a href={form.recipeUrl.trim()} target="_blank" rel="noopener noreferrer" className="text-sm font-medium text-brand">
+                  Abrir ↗
+                </a>
+              )}
+            >
+              <input {...textProps('recipeUrl')} type="url" inputMode="url" autoComplete="off" autoCapitalize="none"
+                spellCheck={false} placeholder="https://…"
+                value={form.recipeUrl} onChange={(e) => set('recipeUrl')(e.target.value)} />
             </Field>
           </Section>
 

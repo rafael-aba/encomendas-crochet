@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -32,7 +33,7 @@ type orderJSON struct {
 	ClientName    string  `json:"clientName"`
 	ClientContact string  `json:"clientContact"`
 	Piece         string  `json:"piece"`
-	Colors        string  `json:"colors"`
+	RecipeURL     string  `json:"recipeUrl"`
 	PriceCents    int64   `json:"priceCents"`
 	DepositCents  int64   `json:"depositCents"`
 	DepositPaid   bool    `json:"depositPaid"`
@@ -55,7 +56,7 @@ func toJSON(o store.Order) orderJSON {
 		ClientName:    o.ClientName,
 		ClientContact: o.ClientContact,
 		Piece:         o.Piece,
-		Colors:        o.Colors,
+		RecipeURL:     o.RecipeURL,
 		PriceCents:    o.PriceCents,
 		DepositCents:  o.DepositCents,
 		DepositPaid:   o.DepositPaid,
@@ -76,7 +77,7 @@ type orderInput struct {
 	ClientName    string `json:"clientName"`
 	ClientContact string `json:"clientContact"`
 	Piece         string `json:"piece"`
-	Colors        string `json:"colors"`
+	RecipeURL     string `json:"recipeUrl"`
 	PriceCents    int64  `json:"priceCents"`
 	DepositCents  int64  `json:"depositCents"`
 	DepositPaid   bool   `json:"depositPaid"`
@@ -88,7 +89,7 @@ type orderInput struct {
 
 // normalize trims the text fields so " Maria " and "Maria" are the same.
 func (in *orderInput) normalize() {
-	for _, p := range []*string{&in.ClientName, &in.ClientContact, &in.Piece, &in.Colors,
+	for _, p := range []*string{&in.ClientName, &in.ClientContact, &in.Piece, &in.RecipeURL,
 		&in.Status, &in.StartDate, &in.DueDate, &in.Notes} {
 		*p = strings.TrimSpace(*p)
 	}
@@ -114,8 +115,12 @@ func (in orderInput) validate() map[string]string {
 	maxLen("clientName", in.ClientName, 200)
 	maxLen("clientContact", in.ClientContact, 200)
 	maxLen("piece", in.Piece, 200)
-	maxLen("colors", in.Colors, 500)
+	maxLen("recipeUrl", in.RecipeURL, 2000)
 	maxLen("notes", in.Notes, 2000)
+
+	if in.RecipeURL != "" && !isWebURL(in.RecipeURL) {
+		errs["recipeUrl"] = "Informe um link válido, começando com http:// ou https://."
+	}
 
 	if in.PriceCents < 0 {
 		errs["priceCents"] = "O valor não pode ser negativo."
@@ -139,6 +144,13 @@ func (in orderInput) validate() map[string]string {
 		return nil
 	}
 	return errs
+}
+
+// isWebURL reports whether s is an absolute http or https link, so the app
+// only ever renders it as a link the browser opens as a web page.
+func isWebURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
 // checkDate requires value to be a real calendar date in YYYY-MM-DD form.
@@ -184,7 +196,7 @@ func (in orderInput) fields() store.OrderFields {
 		ClientName:    in.ClientName,
 		ClientContact: in.ClientContact,
 		Piece:         in.Piece,
-		Colors:        in.Colors,
+		RecipeURL:     in.RecipeURL,
 		PriceCents:    in.PriceCents,
 		DepositCents:  in.DepositCents,
 		DepositPaid:   in.DepositPaid,
